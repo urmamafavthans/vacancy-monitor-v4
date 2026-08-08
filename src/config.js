@@ -41,6 +41,7 @@ export function scanRunContext(env = process.env) {
     autoExpansion,
     batchSize,
     maxAttempts,
+    dryRun: enabledFlag(env.DRY_RUN),
     allowAdditionalEnabled: enabledFlag(env.ALLOW_ADDITIONAL_ENABLED),
     label: pocOnly ? 'POC' : autoExpansion ? 'Automated expansion' : 'Expansion',
     statePrefix: pocOnly ? 'POC' : 'EXPANSION',

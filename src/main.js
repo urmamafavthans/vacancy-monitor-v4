@@ -1,7 +1,7 @@
 import { scanRunContext, selectRunSources } from './config.js';
 import { diagnosticRow } from './diagnostics.js';
 import { resolveVacancySource } from './discovery.js';
-import { EXPANSION_STATES, expansionCounts, resultSignature, selectActiveBatch, selectNextBatch, transitionExpansionSource } from './expansion-state.js';
+import { EXPANSION_STATES, FAILURE_CLASSES, expansionCounts, resultSignature, selectCapacityRefill, transitionExpansionSource } from './expansion-state.js';
 import { extractCandidates } from './extract.js';
 import { loadPages } from './loader.js';
 import { normalizeVerifiedVacancy } from './normalize.js';
@@ -34,7 +34,7 @@ function progressConfig(sources, context, state) {
 }
 
 async function prepareAutomatedExpansion(client, context) {
-  await ensureExpansionColumns(client);
+  if (!context.dryRun) await ensureExpansionColumns(client);
   const config = await readConfig(client);
   let sources = await readUrlMaster(client);
   if (config.get('EXPANSION_AUTOMATION_STATE') === 'COMPLETE') return { complete: true, sources, active: [] };
@@ -51,26 +51,26 @@ async function prepareAutomatedExpansion(client, context) {
         ? { expansionState: EXPANSION_STATES.VALIDATED, cleanStreak: 2, attempts: 0, resultSignature: '', lastValidationRun: source.lastChecked, blockerReason: '' }
         : { expansionState: EXPANSION_STATES.PENDING, cleanStreak: 0, attempts: 0, resultSignature: '', lastValidationRun: '', blockerReason: '' },
     }));
-    await updateExpansionSources(client, patches);
+    if (!context.dryRun) await updateExpansionSources(client, patches);
     for (const { source, patch } of patches) applyControlPatch(source, patch);
   }
 
-  let active = selectActiveBatch(sources, context.batchSize);
-  if (!active.length) {
-    const next = selectNextBatch(sources, context.batchSize);
-    if (!next.length) {
-      const counts = expansionCounts(sources);
-      const state = counts.blocked ? 'EXPANSION_VALIDATION_COMPLETE_WITH_BLOCKERS' : 'EXPANSION_VALIDATION_COMPLETE';
-      await setConfigValues(client, progressConfig(sources, context, state));
-      return { complete: true, sources, active: [] };
-    }
-    const patches = next.map((source) => ({ source, patch: { enabled: true, expansionState: EXPANSION_STATES.TESTING, cleanStreak: 0, attempts: 0, resultSignature: '', lastValidationRun: '', blockerReason: '' } }));
-    await updateExpansionSources(client, patches);
-    for (const { source, patch } of patches) applyControlPatch(source, patch);
-    active = next;
+  let capacity = selectCapacityRefill(sources, context.batchSize);
+  if (!capacity.selected.length) {
+    const counts = expansionCounts(sources);
+    const state = counts.blocked ? 'EXPANSION_VALIDATION_COMPLETE_WITH_BLOCKERS' : 'EXPANSION_VALIDATION_COMPLETE';
+    if (!context.dryRun) await setConfigValues(client, progressConfig(sources, context, state));
+    return { complete: true, sources, active: [] };
   }
+  if (capacity.refill.length) {
+    const patches = capacity.refill.map((source) => ({ source, patch: { enabled: true, expansionState: EXPANSION_STATES.TESTING, cleanStreak: 0, attempts: 0, resultSignature: '', lastValidationRun: '', blockerReason: '' } }));
+    if (!context.dryRun) await updateExpansionSources(client, patches);
+    for (const { source, patch } of patches) applyControlPatch(source, patch);
+    capacity = selectCapacityRefill(sources, context.batchSize);
+  }
+  const active = capacity.selected;
 
-  await setConfigValues(client, {
+  if (!context.dryRun) await setConfigValues(client, {
     ...progressConfig(sources, context, 'EXPANSION_AUTOMATED_RUNNING'),
     EXPANSION_ACTIVE_BATCH: active.map((source) => source.institution).join(' | '),
   });
@@ -79,25 +79,24 @@ async function prepareAutomatedExpansion(client, context) {
 
 async function finishAutomatedRun(client, sources, active, results, context, runId) {
   const patches = active.map((source) => {
-    const result = results.get(source.rowNumber) || { clean: false, signature: resultSignature(['missing-result']), reason: 'No terminal result was recorded for this source' };
-    return { source, patch: { ...transitionExpansionSource(source, result, { requiredCleanRuns: 2, maxAttempts: context.maxAttempts }), lastValidationRun: runId } };
+    const result = results.get(source.rowNumber) || { clean: false, failureClass: FAILURE_CLASSES.CONTROLLER_FAILURE, signature: resultSignature(['missing-result']), reason: 'No terminal result was recorded for this source' };
+    const lastValidationRun = result.failureClass === FAILURE_CLASSES.CONTROLLER_FAILURE ? source.lastValidationRun : runId;
+    return { source, patch: { ...transitionExpansionSource(source, result, { requiredCleanRuns: 2, maxAttempts: context.maxAttempts }), lastValidationRun } };
   });
-  await updateExpansionSources(client, patches);
+  if (!context.dryRun) await updateExpansionSources(client, patches);
   for (const { source, patch } of patches) applyControlPatch(source, patch);
 
-  if (!selectActiveBatch(sources, context.batchSize).length) {
-    const next = selectNextBatch(sources, context.batchSize);
-    if (next.length) {
-      const nextPatches = next.map((source) => ({ source, patch: { enabled: true, expansionState: EXPANSION_STATES.TESTING, cleanStreak: 0, attempts: 0, resultSignature: '', lastValidationRun: '', blockerReason: '' } }));
-      await updateExpansionSources(client, nextPatches);
-      for (const { source, patch } of nextPatches) applyControlPatch(source, patch);
-    }
+  const capacity = selectCapacityRefill(sources, context.batchSize);
+  if (capacity.refill.length) {
+    const nextPatches = capacity.refill.map((source) => ({ source, patch: { enabled: true, expansionState: EXPANSION_STATES.TESTING, cleanStreak: 0, attempts: 0, resultSignature: '', lastValidationRun: '', blockerReason: '' } }));
+    if (!context.dryRun) await updateExpansionSources(client, nextPatches);
+    for (const { source, patch } of nextPatches) applyControlPatch(source, patch);
   }
 
   const counts = expansionCounts(sources);
   const complete = counts.pending === 0 && counts.testing === 0;
   const state = complete ? (counts.blocked ? 'EXPANSION_VALIDATION_COMPLETE_WITH_BLOCKERS' : 'EXPANSION_VALIDATION_COMPLETE') : 'EXPANSION_AUTOMATED_RUNNING';
-  await setConfigValues(client, {
+  if (!context.dryRun) await setConfigValues(client, {
     ...progressConfig(sources, context, state),
     EXPANSION_ACTIVE_BATCH: sources.filter((source) => source.expansionState === EXPANSION_STATES.TESTING).map((source) => source.institution).join(' | '),
   });
@@ -125,11 +124,11 @@ async function main() {
   const verifiedRows = [];
   const results = new Map();
   let technicalErrors = 0;
-  console.log(`Vacancy Monitor v4 ${context.label}: ${enabled.length} source(s).`);
+  console.log(`Vacancy Monitor v4 ${context.label}: ${enabled.length} source(s)${context.dryRun ? ' [DRY RUN]' : ''}.`);
 
   for (const source of enabled) {
     console.log(`\n[${source.institution}] ENTRY ${source.entryUrl}`);
-    await updateSourceStatus(client, source, { lastChecked: runTime, status: source.status || 'Not checked', activeVacancies: source.activeVacancies, notes: 'Automated expansion scan started' });
+    if (!context.dryRun) await updateSourceStatus(client, source, { lastChecked: runTime, status: source.status || 'Not checked', activeVacancies: source.activeVacancies, notes: 'Automated expansion scan started' });
     try {
       const resolution = await resolveVacancySource(source, loadPages);
       if (!resolution.resolvedUrl) {
@@ -138,14 +137,15 @@ async function main() {
         const decision = error ? 'ERROR' : 'AMBIGUOUS';
         const reason = 'No confirmed vacancy source resolved';
         diagnostics.push(diagnosticRow({ runTime, runId, institution: source.institution, entryUrl: source.entryUrl, route: 'ENTRY', extractionMethod: resolution.method, decision, reason, evidence: resolution.trace.join(' | ') }));
-        results.set(source.rowNumber, { clean: false, signature: resultSignature([resolution.method, ...resolution.trace]), reason: `${reason}: ${resolution.trace.join(' | ')}`.slice(0, 500) });
-        await updateSourceStatus(client, source, { lastChecked: runTime, status: error ? 'Error' : 'Needs adapter', activeVacancies: 0, notes: `${resolution.method}: ${resolution.trace.join(' | ')}`.slice(0, 1000) });
+        const failureClass = error ? FAILURE_CLASSES.TRANSIENT_TECHNICAL : FAILURE_CLASSES.DETERMINISTIC_AMBIGUITY;
+        results.set(source.rowNumber, { clean: false, failureClass, signature: resultSignature([failureClass, resolution.method, ...resolution.trace]), reason: `${reason}: ${resolution.trace.join(' | ')}`.slice(0, 500) });
+        if (!context.dryRun) await updateSourceStatus(client, source, { lastChecked: runTime, status: error ? 'Error' : 'Needs adapter', activeVacancies: 0, notes: `${resolution.method}: ${resolution.trace.join(' | ')}`.slice(0, 1000) });
         continue;
       }
 
       const resolvedUrl = resolution.resolvedUrl;
       const sourcePage = resolution.page;
-      await updateResolvedSource(client, source, resolvedUrl);
+      if (!context.dryRun) await updateResolvedSource(client, source, resolvedUrl);
       diagnostics.push(diagnosticRow({ runTime, runId, institution: source.institution, entryUrl: source.entryUrl, resolvedSourceUrl: resolvedUrl, route: 'ENTRY', extractionMethod: resolution.method, decision: 'VERIFIED', reason: 'Vacancy source resolved', evidence: resolution.trace.join(' | ') }));
       console.log(`[${source.institution}] SOURCE ${resolvedUrl} via ${resolution.method}`);
       const candidates = extractCandidates(sourcePage, source);
@@ -156,8 +156,9 @@ async function main() {
         const decision = zeroState ? 'VERIFIED' : 'AMBIGUOUS';
         const reason = zeroState ? 'Confirmed vacancy source explicitly reports zero vacancies' : 'Confirmed vacancy source contained no extractable job candidates';
         diagnostics.push(diagnosticRow({ runTime, runId, institution: source.institution, entryUrl: source.entryUrl, resolvedSourceUrl: resolvedUrl, route: 'SOURCE', extractionMethod: sourcePage.method, decision, reason, evidence: zeroState ? 'explicit zero-vacancy statement' : `source loader=${sourcePage.method}` }));
-        results.set(source.rowNumber, { clean: zeroState, signature: resultSignature([resolvedUrl, decision, 'zero-candidates']), reason });
-        await updateSourceStatus(client, source, { lastChecked: runTime, status: zeroState ? 'No vacancies found' : 'Needs adapter', activeVacancies: 0, notes: `${resolution.method}; source=${resolvedUrl}` });
+        const failureClass = zeroState ? FAILURE_CLASSES.NONE : FAILURE_CLASSES.DETERMINISTIC_AMBIGUITY;
+        results.set(source.rowNumber, { clean: zeroState, failureClass, signature: resultSignature([resolvedUrl, decision, failureClass, 'zero-candidates']), reason });
+        if (!context.dryRun) await updateSourceStatus(client, source, { lastChecked: runTime, status: zeroState ? 'No vacancies found' : 'Needs adapter', activeVacancies: 0, notes: `${resolution.method}; source=${resolvedUrl}` });
         continue;
       }
 
@@ -178,24 +179,25 @@ async function main() {
       const unresolved = candidateResults.filter((line) => /^(?:AMBIGUOUS|ERROR)\|/.test(line));
       const clean = unresolved.length === 0;
       const reason = clean ? `All ${candidates.length} candidate(s) accounted for` : `${unresolved.length} candidate(s) remain ambiguous or errored`;
-      results.set(source.rowNumber, { clean, signature: resultSignature([resolvedUrl, ...candidateResults]), reason });
-      await updateSourceStatus(client, source, { lastChecked: runTime, status: clean ? (sourceVerified ? 'OK' : 'No vacancies found') : 'Needs adapter', activeVacancies: sourceVerified, notes: `${resolution.method}; candidates=${candidates.length}; verified=${sourceVerified}; source=${resolvedUrl}`.slice(0, 1000) });
+      const failureClass = clean ? FAILURE_CLASSES.NONE : unresolved.some((line) => line.startsWith('ERROR|')) ? FAILURE_CLASSES.TRANSIENT_TECHNICAL : FAILURE_CLASSES.DETERMINISTIC_AMBIGUITY;
+      results.set(source.rowNumber, { clean, failureClass, signature: resultSignature([resolvedUrl, failureClass, ...candidateResults]), reason });
+      if (!context.dryRun) await updateSourceStatus(client, source, { lastChecked: runTime, status: clean ? (sourceVerified ? 'OK' : 'No vacancies found') : 'Needs adapter', activeVacancies: sourceVerified, notes: `${resolution.method}; candidates=${candidates.length}; verified=${sourceVerified}; source=${resolvedUrl}`.slice(0, 1000) });
     } catch (error) {
       technicalErrors += 1;
       const message = errorText(error);
       diagnostics.push(diagnosticRow({ runTime, runId, institution: source.institution, entryUrl: source.entryUrl, route: 'SYSTEM', extractionMethod: 'EXCEPTION', decision: 'ERROR', reason: 'Unhandled source error', evidence: message }));
-      results.set(source.rowNumber, { clean: false, signature: resultSignature(['EXCEPTION', message]), reason: message.slice(0, 500) });
-      await updateSourceStatus(client, source, { lastChecked: runTime, status: 'Error', activeVacancies: 0, notes: message.slice(0, 1000) });
+      results.set(source.rowNumber, { clean: false, failureClass: FAILURE_CLASSES.TRANSIENT_TECHNICAL, signature: resultSignature([FAILURE_CLASSES.TRANSIENT_TECHNICAL, 'EXCEPTION', message]), reason: message.slice(0, 500) });
+      if (!context.dryRun) await updateSourceStatus(client, source, { lastChecked: runTime, status: 'Error', activeVacancies: 0, notes: message.slice(0, 1000) });
     }
   }
 
-  const upsert = await upsertVerifiedVacancies(client, verifiedRows);
-  await appendDiagnostics(client, diagnostics);
+  const upsert = context.dryRun ? { inserted: 0, updated: 0 } : await upsertVerifiedVacancies(client, verifiedRows);
+  if (!context.dryRun) await appendDiagnostics(client, diagnostics);
   if (context.autoExpansion) {
     const progress = await finishAutomatedRun(client, sources, enabled, results, context, runId);
     console.log(`Expansion progress: validated=${progress.counts.validated}, blocked=${progress.counts.blocked}, pending=${progress.counts.pending}, testing=${progress.counts.testing}`);
   } else {
-    await setConfigValue(client, 'MIGRATION_STATE', technicalErrors ? `${context.statePrefix}_SCAN_COMPLETE_WITH_ERRORS` : `${context.statePrefix}_SCAN_COMPLETE_REVIEW_REQUIRED`);
+    if (!context.dryRun) await setConfigValue(client, 'MIGRATION_STATE', technicalErrors ? `${context.statePrefix}_SCAN_COMPLETE_WITH_ERRORS` : `${context.statePrefix}_SCAN_COMPLETE_REVIEW_REQUIRED`);
   }
   console.log(`\nVerified vacancies: ${verifiedRows.length}`);
   console.log(`VACANCY_LOG inserted=${upsert.inserted}, updated=${upsert.updated}`);
