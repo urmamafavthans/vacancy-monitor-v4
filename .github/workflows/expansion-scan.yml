@@ -11,6 +11,15 @@ on:
         description: Force a dry-run scan outside the due window
         type: boolean
         default: false
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/expansion-scan.yml'
   schedule:
     - cron: '7,17,27,37,47,57 * * * *'
   push:
@@ -32,6 +41,7 @@ concurrency:
 
 jobs:
   scan:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -61,8 +71,8 @@ jobs:
         env:
           SPREADSHEET_ID: 1g_2mRUa8M7DouWljcZyDuj_oLKdZiyLHS5SeBOTbVOE
           EXPANSION_INTERVAL_MINUTES: '30'
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
-          FORCE_DUE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_due == true }}
+          DRY_RUN: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
+          FORCE_DUE: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.force_due == true) }}
 
       - name: Run regression tests
         if: steps.gate.outputs.should_scan == 'true'
@@ -82,7 +92,7 @@ jobs:
           AUTO_EXPANSION: 'true'
           EXPANSION_BATCH_SIZE: '6'
           EXPANSION_MAX_ATTEMPTS: '4'
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
+          DRY_RUN: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
           CI: 'true'
 
       - name: Finalize expansion controller
@@ -92,4 +102,4 @@ jobs:
           SPREADSHEET_ID: 1g_2mRUa8M7DouWljcZyDuj_oLKdZiyLHS5SeBOTbVOE
           RUN_TOKEN: ${{ steps.gate.outputs.run_token }}
           SCAN_OUTCOME: ${{ steps.scan.outcome }}
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
+          DRY_RUN: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
