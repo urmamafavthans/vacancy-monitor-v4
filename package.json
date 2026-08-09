@@ -8,6 +8,8 @@
   "scripts": {
     "test": "node --test",
     "preflight": "node src/preflight.js",
+    "expansion:gate": "node src/expansion-gate.js",
+    "expansion:finalize": "node src/expansion-finalize.js",
     "scan": "node src/main.js",
     "scan:poc": "POC_ONLY=true node src/main.js",
     "review:poc": "node src/poc-review.js"

@@ -2,8 +2,26 @@ name: Vacancy Monitor v4 — Controlled Expansion Scan
 
 on:
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Read and crawl without changing Google Sheets
+        type: boolean
+        default: true
+      force_due:
+        description: Force a dry-run scan outside the due window
+        type: boolean
+        default: false
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/expansion-scan.yml'
   schedule:
-    - cron: '7,37 * * * *'
+    - cron: '7,17,27,37,47,57 * * * *'
   push:
     branches:
       - main
@@ -23,6 +41,7 @@ concurrency:
 
 jobs:
   scan:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -44,15 +63,28 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
-      - name: Install Chromium for browser fallback
-        run: npx playwright install --with-deps chromium
+      - id: gate
+        name: Check expansion controller timing
+        run: npm run expansion:gate
+        env:
+          SPREADSHEET_ID: 1g_2mRUa8M7DouWljcZyDuj_oLKdZiyLHS5SeBOTbVOE
+          EXPANSION_INTERVAL_MINUTES: '30'
+          DRY_RUN: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
+          FORCE_DUE: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.force_due == true) }}
 
       - name: Run regression tests
+        if: steps.gate.outputs.should_scan == 'true'
         run: npm test
 
-      - name: Run six-source automated expansion batch
+      - name: Install Chromium for browser fallback
+        if: steps.gate.outputs.should_scan == 'true'
+        run: npx playwright install --with-deps chromium
+
+      - id: scan
+        name: Run six-source automated expansion batch
+        if: steps.gate.outputs.should_scan == 'true'
         run: npm run scan
         env:
           SPREADSHEET_ID: 1g_2mRUa8M7DouWljcZyDuj_oLKdZiyLHS5SeBOTbVOE
@@ -60,4 +92,14 @@ jobs:
           AUTO_EXPANSION: 'true'
           EXPANSION_BATCH_SIZE: '6'
           EXPANSION_MAX_ATTEMPTS: '4'
+          DRY_RUN: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
           CI: 'true'
+
+      - name: Finalize expansion controller
+        if: always() && steps.gate.outputs.should_scan == 'true'
+        run: npm run expansion:finalize
+        env:
+          SPREADSHEET_ID: 1g_2mRUa8M7DouWljcZyDuj_oLKdZiyLHS5SeBOTbVOE
+          RUN_TOKEN: ${{ steps.gate.outputs.run_token }}
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
+          DRY_RUN: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}

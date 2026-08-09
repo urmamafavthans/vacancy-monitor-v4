@@ -20,7 +20,7 @@ The three-source proof of concept is accepted after consecutive clean live runs:
 
 Expansion Batch 1 added Roodkapje, LUX Nijmegen, and HKU and is accepted.
 
-The unattended expansion controller now advances six sources at a time. A source is validated after two consecutive clean runs with the same result signature. Ambiguous or failed sources retry up to four times, then move to `BLOCKED` while later sources continue. Controller state is stored in `URL_MASTER` columns P:U and summarized in `CONFIG`.
+The unattended expansion controller maintains a rolling six-source testing pool. A source is validated after two consecutive clean runs with the same result signature. Repeated deterministic ambiguity blocks after two matching observations; temporary technical failures retain the four-attempt allowance. Controller state is stored in `URL_MASTER` columns P:U and summarized in `CONFIG`.
 
 ### Routing rules
 
@@ -35,7 +35,7 @@ Crawlee uses `CheerioCrawler` first. `PlaywrightCrawler` is used only when the H
 
 ## Workflows
 
-**Vacancy Monitor v4 — Controlled Expansion Scan** runs the active six-source validation batch at minutes 07 and 37 of every hour. Relevant pushes and manual dispatches use the same stateful controller. Workflow concurrency prevents overlapping scans.
+**Vacancy Monitor v4 — Controlled Expansion Scan** wakes at minutes 07, 17, 27, 37, 47, and 57. A Sheet-based due-time gate permits one scan every 30 minutes and exits early without installing Chromium or crawling. Each wake records its decision and controller health; three consecutive early exits raise a timing-drift warning. Missing or invalid due times are reconstructed from the last attempt. A persistent execution token derived from the selected batch and due window, plus GitHub workflow concurrency, prevents duplicate scans. Manual dispatch defaults to a read-only dry run; a forced scan is permitted only in dry-run mode.
 
 **Vacancy Monitor v4 — POC Scan** keeps the accepted three-source set available as a regression check. Pushes run its regression tests only; manual dispatch runs and reviews the three POC sources even while approved expansion rows are enabled.
 

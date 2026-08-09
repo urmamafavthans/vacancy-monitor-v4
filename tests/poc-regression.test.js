@@ -38,6 +38,24 @@ test('internship title remains excluded', () => {
   assert.equal(result.reason, 'excluded employment type');
 });
 
+test('volunteer context remains excluded when a detail page shortens the role title', () => {
+  const sourceUrl = 'https://www.weverijmuseum.nl/vacatures/';
+  const url = 'https://www.weverijmuseum.nl/vacatures/vacature-administrateur/';
+  const html = '<html><head><title>Vacature Administrateur</title></head><body><main><h1>Vacature Administrateur</h1><p>Het museum zoekt een administrateur als vrijwilliger.</p><p>Solliciteer nu voor 8 uur per week.</p></main></body></html>';
+  const result = verifyJobPage({ title: 'Vrijwilliger Administrateur', url, sourceUrl, method: 'DETAIL_LINK', employmentText: '', identityProof: true }, page(url, html));
+  assert.equal(result.decision, 'REJECTED');
+  assert.equal(result.reason, 'volunteer-only title');
+});
+
+test('volunteer employment text is excluded when the role title omits volunteer status', () => {
+  const sourceUrl = 'https://www.weverijmuseum.nl/vacatures/';
+  const url = 'https://www.weverijmuseum.nl/vacature-gastheer-rondleider/';
+  const html = '<html><head><title>Vacature Rondleider</title></head><body><main><h1>Vacature Rondleider</h1><p>Wij hebben een vrijwilligersvacature voor een rondleider.</p><p>Hopelijk begroeten we je als nieuwe vrijwilliger. Solliciteer nu.</p></main></body></html>';
+  const result = verifyJobPage({ title: 'Rondleider (m/v)', url, sourceUrl, method: 'DETAIL_LINK', employmentText: '', identityProof: true }, page(url, html));
+  assert.equal(result.decision, 'REJECTED');
+  assert.equal(result.reason, 'excluded employment type');
+});
+
 test('Kunsthal CTA links inherit vacancy headings, including a non-vacature detail URL', () => {
   const url = 'https://www.kunsthal.nl/nl/over-de-kunsthal/organisatie/werken-bij-de-kunsthal/';
   const html = '<html><body><main><h2>Werken bij de Kunsthal</h2><h3>Manager Partnerships</h3><p>(32 - 36 uur)</p><p><a href="/nl/over-de-kunsthal/organisatie/werken-bij-de-kunsthal/vacature-manager-partnerships/">Lees hier de hele vacature.</a></p><h3>Medewerker beveiliging</h3><p>(18, 24 of 36 uur)</p><p><a href="/nl/medewerker-beveiliging/">Lees hier de volledige vacature en solliciteer!</a></p><h3>Coördinator Hospitality & Events</h3><p>(36 uur)</p><p><a href="/nl/over-de-kunsthal/organisatie/werken-bij-de-kunsthal/vacature-coordinator-hospitality-events-2026/">Lees hier de hele vacature.</a></p><h3>Medewerker Productie Tentoonstellingen</h3><p>(32-36 uur)</p><p><a href="/nl/over-de-kunsthal/organisatie/werken-bij-de-kunsthal/vacature-medewerker-productie-tentoonstellingen/">Lees hier de hele vacature!</a></p><h3>Stagiair marketing & communicatie</h3><p>(32 - 36 uur)</p><p><a href="/nl/over-de-kunsthal/organisatie/werken-bij-de-kunsthal/stage-marketing-en-communicatie/">Bekijk hier de volledige vacature en solliciteer!</a></p></main></body></html>';

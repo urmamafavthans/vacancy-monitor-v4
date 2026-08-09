@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scanRunContext, selectRunSources } from '../src/config.js';
-import { EXPANSION_STATES, expansionCounts, resultSignature, selectNextBatch, transitionExpansionSource } from '../src/expansion-state.js';
+import { EXPANSION_STATES, FAILURE_CLASSES, expansionBatchId, expansionCounts, resultSignature, selectCapacityRefill, selectNextBatch, transitionExpansionSource } from '../src/expansion-state.js';
 import { hasEmploymentEvidence, isGenericNavigationTitle, verifyCandidate } from '../src/rules.js';
 import { explicitlyZeroVacancies } from '../src/zero-state.js';
 
@@ -9,7 +9,7 @@ const FALSE_POSITIVE_TITLES = ['Visit','Who we are','What we do','The building',
 test('rejects known v3.4 navigation and content false positives', () => { for (const title of FALSE_POSITIVE_TITLES) assert.equal(isGenericNavigationTitle(title), true, title); });
 test('recognises plain Dutch and English employment evidence', () => { assert.equal(hasEmploymentEvidence('36 uur'), true); assert.equal(hasEmploymentEvidence('15 tot 36 uur per week'), true); assert.equal(hasEmploymentEvidence('24 hours per week'), true); assert.equal(hasEmploymentEvidence('0.8 FTE'), true); assert.equal(hasEmploymentEvidence('Solliciteer voor 24 augustus'), true); assert.equal(hasEmploymentEvidence('salaris volgens CAO'), true); assert.equal(hasEmploymentEvidence('Bezoldiging volgens de geldende richtlijn'), true); });
 test('requires both vacancy identity and employment evidence', () => { assert.deepEqual(verifyCandidate({ title: 'Manager Partnerships', identityProof: true, employmentText: '32–36 uur, solliciteer voor 24 augustus' }), { verified: true, reason: 'identity and employment evidence present' }); assert.equal(verifyCandidate({ title: 'Manager Partnerships', identityProof: false, employmentText: '32–36 uur' }).verified, false); assert.equal(verifyCandidate({ title: 'Manager Partnerships', identityProof: true, employmentText: '' }).verified, false); });
-test('rejects internship, trainee, volunteer-only, unpaid and open applications', () => { for (const text of ['Internship 32 hours','Stage 4 dagen','Vrijwilligersfunctie','Unpaid role','Open sollicitatie']) assert.equal(verifyCandidate({ title: 'Candidate', identityProof: true, employmentText: text }).verified, false, text); assert.equal(verifyCandidate({ title: 'Vrijwilliger', identityProof: true, employmentText: '8 uur per week' }).verified, false); });
+test('rejects internship, trainee, volunteer-only, unpaid and open applications', () => { for (const text of ['Internship 32 hours','Stage 4 dagen','Vrijwilligersfunctie','vrijwilligersvacature','administrateur als vrijwilliger','Unpaid role','Open sollicitatie']) assert.equal(verifyCandidate({ title: 'Candidate', identityProof: true, employmentText: text }).verified, false, text); for (const title of ['Vrijwilliger','Vrijwilliger Gastenteam','Volunteer Guide']) assert.equal(verifyCandidate({ title, identityProof: true, employmentText: '8 uur per week' }).verified, false, title); });
 test('allows paid volunteer-coordination roles when employment evidence exists', () => { assert.equal(verifyCandidate({ title: 'Vrijwilligerscoördinator', identityProof: true, employmentText: '24 uur per week, salaris volgens cao, solliciteer voor 12 augustus' }).verified, true); });
 test('allows unusual paid cultural-sector titles when the evidence gates pass', () => { for (const title of ['Archivaris','Digital Process Owner','Lid Raad van Toezicht','Interieurbouwer/Timmerman','AV-coördinator','Depotbeheerder']) assert.equal(verifyCandidate({ title, identityProof: true, employmentText: '24 uur per week, solliciteer voor 20 augustus' }).verified, true, title); });
 test('recognises explicit no-opening statements on confirmed vacancy pages', () => {
@@ -85,4 +85,65 @@ test('repeated unresolved results become a blocker without stopping later batche
   const sources = [{ expansionState: 'BLOCKED' }, ...Array.from({ length: 8 }, () => ({ expansionState: 'PENDING' }))];
   assert.equal(selectNextBatch(sources, 6).length, 6);
   assert.deepEqual(expansionCounts(sources), { pending: 8, testing: 0, validated: 0, blocked: 1 });
+});
+
+test('rolling capacity fills only the available testing slots', () => {
+  const sources = [
+    ...Array.from({ length: 4 }, (_, index) => ({ institution: `Active ${index + 1}`, expansionState: 'TESTING' })),
+    ...Array.from({ length: 4 }, (_, index) => ({ institution: `Pending ${index + 1}`, expansionState: 'PENDING' })),
+  ];
+  const capacity = selectCapacityRefill(sources, 6);
+  assert.equal(capacity.active.length, 4);
+  assert.deepEqual(capacity.refill.map((source) => source.institution), ['Pending 1', 'Pending 2']);
+  assert.equal(capacity.selected.length, 6);
+});
+
+test('batch identity is stable for the same selected source order', () => {
+  const sources = [
+    { rowNumber: 2, institution: 'A', expansionState: 'TESTING' },
+    { rowNumber: 3, institution: 'B', expansionState: 'PENDING' },
+  ];
+  assert.equal(expansionBatchId(sources, 2), expansionBatchId(structuredClone(sources), 2));
+  const changedSelection = structuredClone(sources);
+  changedSelection[1].institution = 'C';
+  assert.notEqual(expansionBatchId(sources, 2), expansionBatchId(changedSelection, 2));
+});
+
+test('rolling capacity rejects an oversized active pool', () => {
+  const sources = Array.from({ length: 7 }, () => ({ expansionState: 'TESTING' }));
+  assert.throws(() => selectCapacityRefill(sources, 6), /exceed batch size 6/);
+});
+
+test('a repeated deterministic ambiguity blocks after two observations', () => {
+  const first = transitionExpansionSource({ enabled: true, attempts: 0, cleanStreak: 0, resultSignature: '' }, {
+    clean: false,
+    failureClass: FAILURE_CLASSES.DETERMINISTIC_AMBIGUITY,
+    signature: 'same-ambiguity',
+    reason: 'No explicit zero statement',
+  });
+  assert.equal(first.expansionState, EXPANSION_STATES.TESTING);
+  const second = transitionExpansionSource(first, {
+    clean: false,
+    failureClass: FAILURE_CLASSES.DETERMINISTIC_AMBIGUITY,
+    signature: 'same-ambiguity',
+    reason: 'No explicit zero statement',
+  });
+  assert.equal(second.expansionState, EXPANSION_STATES.BLOCKED);
+  assert.equal(second.attempts, 2);
+});
+
+test('transient failures retain the four-attempt safety allowance', () => {
+  let source = { enabled: true, attempts: 0, cleanStreak: 0, resultSignature: '' };
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    source = transitionExpansionSource(source, { clean: false, failureClass: FAILURE_CLASSES.TRANSIENT_TECHNICAL, signature: 'timeout', reason: 'timeout' });
+    assert.equal(source.expansionState, EXPANSION_STATES.TESTING);
+  }
+  source = transitionExpansionSource(source, { clean: false, failureClass: FAILURE_CLASSES.TRANSIENT_TECHNICAL, signature: 'timeout', reason: 'timeout' });
+  assert.equal(source.expansionState, EXPANSION_STATES.BLOCKED);
+});
+
+test('controller failures do not charge a source attempt', () => {
+  const source = { enabled: true, expansionState: 'TESTING', attempts: 2, cleanStreak: 1, resultSignature: 'clean', blockerReason: '' };
+  const next = transitionExpansionSource(source, { clean: false, failureClass: FAILURE_CLASSES.CONTROLLER_FAILURE, signature: 'missing', reason: 'missing result' });
+  assert.deepEqual(next, source);
 });
