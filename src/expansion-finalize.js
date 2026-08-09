@@ -24,9 +24,8 @@ export async function finalizeExecution(client, {
   } : {
     ACTIVE_RUN_TOKEN: '',
     RUN_STARTED_AT: '',
-    NEXT_DUE_AT: new Date(new Date(nowIso).getTime() + 10 * 60_000).toISOString(),
     CONTROLLER_HEALTH: 'ERROR',
-    CONTROLLER_MESSAGE: 'The due workflow failed; retry is eligible in 10 minutes.',
+    CONTROLLER_MESSAGE: 'The due workflow failed; the existing execution rhythm is preserved.',
     LAST_CONTROLLER_EVENT_AT: nowIso,
   };
   await setConfigValues(client, updates);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scanRunContext, selectRunSources } from '../src/config.js';
-import { EXPANSION_STATES, FAILURE_CLASSES, expansionCounts, resultSignature, selectCapacityRefill, selectNextBatch, transitionExpansionSource } from '../src/expansion-state.js';
+import { EXPANSION_STATES, FAILURE_CLASSES, expansionBatchId, expansionCounts, resultSignature, selectCapacityRefill, selectNextBatch, transitionExpansionSource } from '../src/expansion-state.js';
 import { hasEmploymentEvidence, isGenericNavigationTitle, verifyCandidate } from '../src/rules.js';
 import { explicitlyZeroVacancies } from '../src/zero-state.js';
 
@@ -96,6 +96,17 @@ test('rolling capacity fills only the available testing slots', () => {
   assert.equal(capacity.active.length, 4);
   assert.deepEqual(capacity.refill.map((source) => source.institution), ['Pending 1', 'Pending 2']);
   assert.equal(capacity.selected.length, 6);
+});
+
+test('batch identity is stable for the same selected source order', () => {
+  const sources = [
+    { rowNumber: 2, institution: 'A', expansionState: 'TESTING' },
+    { rowNumber: 3, institution: 'B', expansionState: 'PENDING' },
+  ];
+  assert.equal(expansionBatchId(sources, 2), expansionBatchId(structuredClone(sources), 2));
+  const changedSelection = structuredClone(sources);
+  changedSelection[1].institution = 'C';
+  assert.notEqual(expansionBatchId(sources, 2), expansionBatchId(changedSelection, 2));
 });
 
 test('rolling capacity rejects an oversized active pool', () => {

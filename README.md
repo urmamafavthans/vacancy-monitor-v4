@@ -35,7 +35,7 @@ Crawlee uses `CheerioCrawler` first. `PlaywrightCrawler` is used only when the H
 
 ## Workflows
 
-**Vacancy Monitor v4 — Controlled Expansion Scan** wakes at minutes 07, 17, 27, 37, 47, and 57. A Sheet-based due-time gate permits one scan every 30 minutes and exits early without installing Chromium or crawling. A persistent execution token and GitHub workflow concurrency prevent duplicate scans. Manual dispatch defaults to a read-only dry run; a forced scan is permitted only in dry-run mode.
+**Vacancy Monitor v4 — Controlled Expansion Scan** wakes at minutes 07, 17, 27, 37, 47, and 57. A Sheet-based due-time gate permits one scan every 30 minutes and exits early without installing Chromium or crawling. Each wake records its decision and controller health; three consecutive early exits raise a timing-drift warning. Missing or invalid due times are reconstructed from the last attempt. A persistent execution token derived from the selected batch and due window, plus GitHub workflow concurrency, prevents duplicate scans. Manual dispatch defaults to a read-only dry run; a forced scan is permitted only in dry-run mode.
 
 **Vacancy Monitor v4 — POC Scan** keeps the accepted three-source set available as a regression check. Pushes run its regression tests only; manual dispatch runs and reviews the three POC sources even while approved expansion rows are enabled.
 

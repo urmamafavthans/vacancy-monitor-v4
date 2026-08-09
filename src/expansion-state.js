@@ -36,6 +36,14 @@ export function selectCapacityRefill(sources, batchSize) {
   return { active, refill, selected: [...active, ...refill] };
 }
 
+export function expansionBatchId(sources, batchSize) {
+  const { selected } = selectCapacityRefill(sources, batchSize);
+  const identity = selected
+    .map((source) => `${source.rowNumber}:${String(source.institution || '').trim()}`)
+    .join('|') || 'empty';
+  return createHash('sha256').update(identity).digest('hex').slice(0, 16);
+}
+
 export function resultSignature(parts) {
   const stable = [...parts].map((part) => String(part)).sort().join('\n');
   return createHash('sha256').update(stable).digest('hex').slice(0, 20);

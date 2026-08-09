@@ -138,7 +138,7 @@ async function main() {
         const reason = 'No confirmed vacancy source resolved';
         diagnostics.push(diagnosticRow({ runTime, runId, institution: source.institution, entryUrl: source.entryUrl, route: 'ENTRY', extractionMethod: resolution.method, decision, reason, evidence: resolution.trace.join(' | ') }));
         const failureClass = error ? FAILURE_CLASSES.TRANSIENT_TECHNICAL : FAILURE_CLASSES.DETERMINISTIC_AMBIGUITY;
-        results.set(source.rowNumber, { clean: false, failureClass, signature: resultSignature([failureClass, resolution.method, ...resolution.trace]), reason: `${reason}: ${resolution.trace.join(' | ')}`.slice(0, 500) });
+        results.set(source.rowNumber, { clean: false, failureClass, signature: resultSignature(['', decision, failureClass, resolution.method, ...resolution.trace]), reason: `${reason}: ${resolution.trace.join(' | ')}`.slice(0, 500) });
         if (!context.dryRun) await updateSourceStatus(client, source, { lastChecked: runTime, status: error ? 'Error' : 'Needs adapter', activeVacancies: 0, notes: `${resolution.method}: ${resolution.trace.join(' | ')}`.slice(0, 1000) });
         continue;
       }
@@ -186,7 +186,8 @@ async function main() {
       technicalErrors += 1;
       const message = errorText(error);
       diagnostics.push(diagnosticRow({ runTime, runId, institution: source.institution, entryUrl: source.entryUrl, route: 'SYSTEM', extractionMethod: 'EXCEPTION', decision: 'ERROR', reason: 'Unhandled source error', evidence: message }));
-      results.set(source.rowNumber, { clean: false, failureClass: FAILURE_CLASSES.TRANSIENT_TECHNICAL, signature: resultSignature([FAILURE_CLASSES.TRANSIENT_TECHNICAL, 'EXCEPTION', message]), reason: message.slice(0, 500) });
+      const stableMessage = error?.message || String(error);
+      results.set(source.rowNumber, { clean: false, failureClass: FAILURE_CLASSES.TRANSIENT_TECHNICAL, signature: resultSignature([source.entryUrl, 'ERROR', FAILURE_CLASSES.TRANSIENT_TECHNICAL, 'EXCEPTION', stableMessage]), reason: message.slice(0, 500) });
       if (!context.dryRun) await updateSourceStatus(client, source, { lastChecked: runTime, status: 'Error', activeVacancies: 0, notes: message.slice(0, 1000) });
     }
   }

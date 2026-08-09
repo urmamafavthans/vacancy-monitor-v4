@@ -27,8 +27,8 @@ export function parseTimestamp(input) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function runToken(version, dueAt) {
-  return createHash('sha256').update(`${version}|${dueAt}`).digest('hex').slice(0, 24);
+export function runToken(batchId, dueWindow) {
+  return createHash('sha256').update(`${batchId}|${dueWindow}`).digest('hex').slice(0, 24);
 }
 
 export function evaluateController(config, {
@@ -38,33 +38,68 @@ export function evaluateController(config, {
   stalledMinutes = 60,
   leaseMinutes = 70,
   forceDue = false,
+  batchId = 'unresolved',
 } = {}) {
   const current = now instanceof Date ? now : new Date(now);
   if (Number.isNaN(current.getTime())) throw new Error('Controller clock is invalid.');
   const nowMs = current.getTime();
   const nowIso = current.toISOString();
-  const version = value(config, 'CONTROLLER_VERSION') || 'expansion-v2';
+  const rawLastAttempt = value(config, 'LAST_ATTEMPT_AT');
+  const rawNextDue = value(config, 'NEXT_DUE_AT');
+  const lastAttempt = parseTimestamp(rawLastAttempt);
+  const storedNextDue = parseTimestamp(rawNextDue);
+  const previousEarlyWakes = Math.max(0, Number.parseInt(value(config, 'CONSECUTIVE_EARLY_WAKES') || '0', 10) || 0);
 
-  if (value(config, 'EXPANSION_AUTOMATION_STATE').toUpperCase() === 'COMPLETE') {
-    return { decision: CONTROLLER_DECISIONS.COMPLETE, health: CONTROLLER_HEALTH.COMPLETE, now: nowIso, nextDueAt: '', runToken: '', correctedNextDueAt: false, message: 'Expansion is complete.' };
+  if (rawLastAttempt && !lastAttempt) {
+    return {
+      decision: CONTROLLER_DECISIONS.BLOCKED,
+      health: CONTROLLER_HEALTH.ERROR,
+      now: nowIso,
+      nextDueAt: rawNextDue,
+      runToken: '',
+      batchId,
+      consecutiveEarlyWakes: previousEarlyWakes,
+      correctedNextDueAt: false,
+      message: 'Controller health check failed: LAST_ATTEMPT_AT is invalid.',
+    };
   }
 
-  const lastAttempt = parseTimestamp(value(config, 'LAST_ATTEMPT_AT'));
-  const storedNextDue = parseTimestamp(value(config, 'NEXT_DUE_AT'));
-  const nextDue = storedNextDue || (lastAttempt ? new Date(lastAttempt.getTime() + intervalMinutes * 60_000) : current);
+  if (value(config, 'EXPANSION_AUTOMATION_STATE').toUpperCase() === 'COMPLETE') {
+    return { decision: CONTROLLER_DECISIONS.COMPLETE, health: CONTROLLER_HEALTH.COMPLETE, now: nowIso, nextDueAt: '', runToken: '', batchId, consecutiveEarlyWakes: 0, correctedNextDueAt: false, message: 'Expansion is complete.' };
+  }
+
+  const expectedNextDue = lastAttempt ? new Date(lastAttempt.getTime() + intervalMinutes * 60_000) : null;
+  const inconsistentNextDue = Boolean(storedNextDue && expectedNextDue && storedNextDue.getTime() !== expectedNextDue.getTime());
+  const nextDue = (!storedNextDue || inconsistentNextDue)
+    ? (expectedNextDue || current)
+    : storedNextDue;
   const nextDueAt = nextDue.toISOString();
-  const correctedNextDueAt = !storedNextDue;
+  const correctedNextDueAt = !storedNextDue || inconsistentNextDue;
   const activeToken = value(config, 'ACTIVE_RUN_TOKEN');
   const runStarted = parseTimestamp(value(config, 'RUN_STARTED_AT'));
   const leaseAge = runStarted ? nowMs - runStarted.getTime() : Number.POSITIVE_INFINITY;
-  const staleLease = Boolean(activeToken) && leaseAge >= leaseMinutes * 60_000;
+  const staleLease = Boolean(activeToken) && (leaseAge >= leaseMinutes * 60_000 || leaseAge < -5 * 60_000);
 
   if (activeToken && !staleLease) {
-    return { decision: CONTROLLER_DECISIONS.BLOCKED, health: CONTROLLER_HEALTH.HEALTHY, now: nowIso, nextDueAt, runToken: activeToken, correctedNextDueAt, message: 'Another execution lease is active.' };
+    return { decision: CONTROLLER_DECISIONS.BLOCKED, health: CONTROLLER_HEALTH.HEALTHY, now: nowIso, nextDueAt, runToken: activeToken, batchId, consecutiveEarlyWakes: 0, correctedNextDueAt, message: 'Another execution lease is active.' };
   }
 
   if (!forceDue && nowMs < nextDue.getTime()) {
-    return { decision: CONTROLLER_DECISIONS.EARLY, health: CONTROLLER_HEALTH.HEALTHY, now: nowIso, nextDueAt, runToken: '', correctedNextDueAt, message: 'The next scan is not due yet.' };
+    const consecutiveEarlyWakes = previousEarlyWakes + 1;
+    const timingDrift = consecutiveEarlyWakes >= 3;
+    return {
+      decision: CONTROLLER_DECISIONS.EARLY,
+      health: timingDrift ? CONTROLLER_HEALTH.DELAYED : CONTROLLER_HEALTH.HEALTHY,
+      now: nowIso,
+      nextDueAt,
+      runToken: '',
+      batchId,
+      consecutiveEarlyWakes,
+      correctedNextDueAt,
+      message: timingDrift
+        ? `Timing drift warning: ${consecutiveEarlyWakes} consecutive wake-ups exited before a due window.`
+        : 'The next scan is not due yet.',
+    };
   }
 
   const overdueMs = Math.max(0, nowMs - nextDue.getTime());
@@ -79,7 +114,9 @@ export function evaluateController(config, {
     health,
     now: nowIso,
     nextDueAt,
-    runToken: runToken(version, nextDueAt),
+    runToken: runToken(batchId, nextDueAt),
+    batchId,
+    consecutiveEarlyWakes: 0,
     correctedNextDueAt,
     message: staleLease ? 'Recovered an expired execution lease.' : forceDue ? 'A dry-run scan was forced.' : 'The scan window is due.',
   };
@@ -91,7 +128,10 @@ export function wakeUpdates(decision) {
     CONTROLLER_HEALTH: decision.health,
     CONTROLLER_MESSAGE: decision.message,
     CONTROLLER_VERSION: 'expansion-v2',
+    LAST_WAKE_DECISION: decision.decision,
+    CONSECUTIVE_EARLY_WAKES: String(decision.consecutiveEarlyWakes || 0),
   };
+  if (decision.health === CONTROLLER_HEALTH.DELAYED && decision.consecutiveEarlyWakes >= 3) updates.TIMING_DRIFT_WARNING_AT = decision.now;
   if (decision.correctedNextDueAt) updates.NEXT_DUE_AT = decision.nextDueAt;
   return updates;
 }
@@ -104,5 +144,8 @@ export function claimUpdates(decision, intervalMinutes = 30) {
     RUN_STARTED_AT: decision.now,
     LAST_ATTEMPT_AT: decision.now,
     NEXT_DUE_AT: new Date(new Date(decision.now).getTime() + intervalMinutes * 60_000).toISOString(),
+    ACTIVE_BATCH_ID: decision.batchId,
+    CONSECUTIVE_EARLY_WAKES: '0',
+    TIMING_DRIFT_WARNING_AT: '',
   };
 }
