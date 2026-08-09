@@ -90,6 +90,7 @@ function focusedJobText($) {
 export function verifyJobPage(candidate, page) {
   const originalTitle = cleanDetailTitle(candidate.title);
   if (!originalTitle) return { decision: 'REJECTED', reason: 'missing title', evidence: '', employmentText: '', title: '' };
+  if (isVolunteerOnlyTitle(originalTitle)) return { decision: 'REJECTED', reason: 'volunteer-only title', evidence: originalTitle, employmentText: candidate.employmentText || '', title: originalTitle };
   if (!page || page.error || !page.html) return { decision: 'ERROR', reason: 'job page could not be loaded', evidence: page?.error || '', employmentText: '', title: originalTitle };
   const $ = cheerio.load(page.html);
   const headings = cleanHeadings($); const documentTitle = cleanDocumentTitle($);

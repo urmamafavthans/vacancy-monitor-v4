@@ -7,8 +7,9 @@ const GENERIC_NAVIGATION_TITLES = new Set([
 ]);
 
 const EXCLUDED_TITLE = /^(?:internship|intern|trainee|traineeship|stage|stagiair|stagiaire)\b/i;
-const EXCLUDED_EMPLOYMENT = /\b(?:internship|traineeship|stageplaats|meewerkstage|afstudeerstage|stagevergoeding|stagiair|stagiaire|volunteer position|volunteer role|vrijwilligersfunctie|vrijwilligerswerk|onbezoldigd|unpaid role|unpaid position|open application|open sollicitatie)\b/i;
-const VOLUNTEER_ONLY_TITLE = /^(?:volunteer|vrijwilliger|vrijwilligers?)$/i;
+const EXCLUDED_EMPLOYMENT = /\b(?:internship|traineeship|stageplaats|meewerkstage|afstudeerstage|stagevergoeding|stagiair|stagiaire|volunteer(?:ing)?\s+(?:position|role|vacancy|work)|vrijwilligers?(?:functie|werk|vacature|vergoeding)|als\s+(?:nieuwe?\s+)?vrijwilliger|as\s+(?:a\s+)?volunteer|(?:op\s+)?vrijwillige\s+basis|on\s+(?:a\s+)?voluntary\s+basis|onbezoldigd|unpaid role|unpaid position|open application|open sollicitatie)\b/i;
+const VOLUNTEER_TITLE = /^(?:volunteers?|vrijwilligers?)(?:\s|[-/:()]|$)/i;
+const PAID_VOLUNTEER_COORDINATION_TITLE = /^(?:volunteers?|vrijwilligers?)(?:\s*[-/:]\s*|\s*)?(?:coordinator|coördinator|manager|lead)\b/i;
 const EMPLOYMENT_EVIDENCE = /\b(?:apply|solliciteer|solliciteren|reageer|reageren|deadline|closing date|sluitingsdatum|salary|salaris|bezoldiging|remuneration|honorarium|vergoeding|cao|fte|\d+(?:[.,]\d+)?\s*(?:-|–|—|tot|to)?\s*\d*(?:[.,]\d+)?\s*(?:uur|hours?|u\.?)(?:\s*(?:per|p\/?w|week))?|full[- ]?time|part[- ]?time|deeltijd|voltijd|freelance|zzp|employment contract|arbeidsovereenkomst|contractduur|contract type|dienstverband|aanstelling|projectaanstelling)\b/i;
 
 function cleanText(value) { return String(value ?? '').replace(/\s+/g, ' ').trim(); }
@@ -17,7 +18,10 @@ export function isGenericNavigationTitle(title) { return GENERIC_NAVIGATION_TITL
 export function hasEmploymentEvidence(text) { return EMPLOYMENT_EVIDENCE.test(String(text ?? '')); }
 export function isExplicitlyExcludedEmployment(text) { return EXCLUDED_EMPLOYMENT.test(String(text ?? '')); }
 export function isExcludedTitle(title) { return EXCLUDED_TITLE.test(normalizeTitle(title)); }
-export function isVolunteerOnlyTitle(title) { return VOLUNTEER_ONLY_TITLE.test(normalizeTitle(title)); }
+export function isVolunteerOnlyTitle(title) {
+  const cleanTitle = normalizeTitle(title);
+  return VOLUNTEER_TITLE.test(cleanTitle) && !PAID_VOLUNTEER_COORDINATION_TITLE.test(cleanTitle);
+}
 
 export function verifyCandidate({ title, identityProof = false, employmentText = '' }) {
   const cleanTitle = normalizeTitle(title);
