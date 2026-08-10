@@ -13,4 +13,11 @@ test('pull-request integration forces every Sheet-aware step into dry-run mode',
   const dryRunExpression = "DRY_RUN: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}";
   assert.equal(workflow.split(dryRunExpression).length - 1, 3);
   assert.match(workflow, /FORCE_DUE: \$\{\{ github\.event_name == 'pull_request' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.force_due == true\) \}\}/);
+  assert.equal(workflow.split("if: github.event_name == 'pull_request' || steps.gate.outputs.should_scan == 'true'").length - 1, 3);
+});
+
+test('pull-request integration selects the complete semicolon-delimited repair batch', () => {
+  const expected = 'Gielissen;eXpo eXpert;Maritiem Museum Rotterdam;Next Nature;Museum Boijmans Van Beuningen | Depot;Dutch Design Foundation;V2_ Lab for the Unstable Media;TextielMuseum | TextielLab';
+  assert.match(workflow, new RegExp(`REPAIR_SOURCES: .*${expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.doesNotMatch(expected, /Museum Boijmans Van Beuningen \| Depot,Dutch/);
 });

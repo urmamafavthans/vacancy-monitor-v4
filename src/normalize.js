@@ -26,7 +26,7 @@ const MONTHS = new Map(Object.entries({
   augustus:8,august:8,september:9,oktober:10,october:10,november:11,december:12,
 }));
 function isoDate(year, month, day) { return `${String(year).padStart(4,'0')}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`; }
-function closingDate(text, nowIso) {
+export function closingDate(text, nowIso) {
   const value = cleanText(text);
   const numeric = value.match(/\b(?:deadline|uiterlijk|tot(?: en met)?|t\/m|before|until|solliciteren\s+(?:kan\s+)?(?:tot|t\/m|uiterlijk))\s*(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b/i);
   if (numeric) return isoDate(Number(numeric[3]), Number(numeric[2]), Number(numeric[1]));
@@ -36,6 +36,12 @@ function closingDate(text, nowIso) {
   const month = MONTHS.get(named[2].toLowerCase());
   const year = Number(named[3] || String(nowIso || '').slice(0,4) || new Date().getUTCFullYear());
   return month ? isoDate(year, month, Number(named[1])) : '';
+}
+export function expiredClosingDate(text, nowIso) {
+  if (!nowIso) return '';
+  const closing = cleanText(text).match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0] || closingDate(text, nowIso);
+  const today = String(nowIso).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(closing) && closing < today ? closing : '';
 }
 function weeklyHours(text) {
   const value = String(text ?? '');

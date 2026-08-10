@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveVacancySource, scoreSourcePage } from '../src/discovery.js';
+import { isKnownAtsUrl, resolveVacancySource, scoreSourcePage } from '../src/discovery.js';
 import { extractCandidates } from '../src/extract.js';
 import { needsBrowserValidation, pageFromPdfText } from '../src/loader.js';
 import { normalizeVerifiedVacancy } from '../src/normalize.js';
 import { verifyJobPage } from '../src/verify.js';
+import { applySourceProfile, candidateUrlAllowed, sourceProfile } from '../src/source-profiles.js';
+import { explicitlyZeroVacancies } from '../src/zero-state.js';
 
 function page(url, html) { return { requestedUrl: url, finalUrl: url, html, text: String(html).replace(/<[^>]+>/g, ' '), error: null, method: 'CHEERIO' }; }
 
@@ -180,4 +182,57 @@ test('configured job-pattern links prove that a low-scoring entry is a vacancy s
   const loader = async (urls) => new Map(urls.map((item) => [item, entry]));
   const resolution = await resolveVacancySource({ entryUrl: url, resolvedVacancyUrl: '', crawlDepth: 2, jobUrlPattern: '\\/\\d{4}\\/\\d{2}\\/\\d{2}\\/vacature-[^?#]+$' }, loader);
   assert.equal(resolution.method, 'ENTRY_JOB_PATTERN');
+});
+
+test('Homerun marketing pages are not treated as tenant applicant-tracking pages', () => {
+  assert.equal(isKnownAtsUrl('https://www.homerun.co/explore'), false);
+  assert.equal(isKnownAtsUrl('https://museum.homerun.co/o/producer'), true);
+});
+
+test('source profiles recognise the repaired institutions site-specific role paths', () => {
+  const cases = [
+    ['Gielissen', 'https://www.gielissen.com/nl/werken-bij/experience-designer/'],
+    ['eXpo eXpert', 'https://expoexpert.nl/vacatures/projectmanager'],
+    ['Maritiem Museum Rotterdam', 'https://werkenbij.maritiemmuseum.nl/o/planner-coordinator'],
+    ['Dutch Design Foundation', 'https://www.dutchdesignfoundation.com/updates/vacature-lid-raad-van-toezicht-financieel-governance/'],
+    ['V2_ Lab for the Unstable Media', 'https://v2.nl/blog/vacancy-public-events-host/'],
+  ];
+  for (const [institution, url] of cases) assert.equal(candidateUrlAllowed(applySourceProfile({ institution }), url), true, institution);
+});
+
+test('eXpo eXpert ignores misleading structured jobs and uses visible role headings', () => {
+  const source = applySourceProfile({ institution: 'eXpo eXpert', jobUrlPattern: '' });
+  assert.equal(sourceProfile(source).forceBrowserDetails, true);
+  const url = 'https://expoexpert.nl/over-ons/werken-bij-expo-expert';
+  const html = '<html><body><main><h1>Werken bij</h1><script type="application/ld+json">{"@type":"JobPosting","title":"Not Found","url":"https://expoexpert.nl/vacatures/sales-manager","employmentType":"FULL_TIME"}</script><a class="vacancy-card" href="/vacatures/projectmanager"><h3>Projectmanager</h3><p>Fulltime, 38 uur. Lees meer</p></a></main></body></html>';
+  const candidates = extractCandidates(page(url, html), source);
+  assert.deepEqual(candidates.map((candidate) => candidate.title), ['Projectmanager']);
+  const detail = page('https://expoexpert.nl/vacatures/projectmanager', '<html><head><title>Vacature - Projectmanager</title></head><body><main></main><section><h1>Projectmanager</h1><p>Fulltime functie van 38 uur. Arbeidsvoorwaarden volgens CAO Tentoonstellingsbouw.</p><p>Solliciteer nu.</p></section></body></html>');
+  assert.equal(verifyJobPage(candidates[0], detail).decision, 'VERIFIED');
+});
+
+test('open applications and internship URLs are rejected before ambiguous page verification', () => {
+  const sourceUrl = 'https://werkenbij.maritiemmuseum.nl/';
+  const duplicateLinks = '<html><body><main><h2>HR Business Partner</h2><a href="/o/hr-business-partner">HR Business Partner</a><a href="/o/hr-business-partner">Bekijk vacature</a></main></body></html>';
+  const source = applySourceProfile({ institution: 'Maritiem Museum Rotterdam' });
+  assert.equal(extractCandidates(page(sourceUrl, duplicateLinks), source).length, 1);
+  for (const url of ['https://werkenbij.maritiemmuseum.nl/o/open-sollicitatie-maritiem-museum', 'https://werkenbij.maritiemmuseum.nl/o/stage-bij-maritiem-museum-rotterdam']) {
+    const result = verifyJobPage({ title: 'Maritiem Museum Rotterdam', url, sourceUrl, method: 'JOB_URL_PATTERN', identityProof: true }, page(url, '<html><head><title>Maritiem Museum Rotterdam</title></head><body><main><h1>Maritiem Museum Rotterdam</h1></main></body></html>'));
+    assert.equal(result.decision, 'REJECTED', url);
+  }
+});
+
+test('V2_ source profile resolves the client-rendered working-at page directly', async () => {
+  const source = { institution: 'V2_ Lab for the Unstable Media', entryUrl: 'https://v2.nl/', resolvedVacancyUrl: '', crawlDepth: 2 };
+  const profileUrl = 'https://v2.nl/topics/working-at-v2_/';
+  const rendered = { ...page(profileUrl, '<html><body><main><h1>Working at V2_</h1><a href="/blog/vacancy-public-events-host/">Vacancy: Public Events Host</a></main></body></html>'), method: 'PLAYWRIGHT' };
+  const loader = async (urls, options = {}) => new Map(urls.map((url) => [url, options.forceBrowser ? rendered : page(url, '<html><body>shell</body></html>')]));
+  const resolution = await resolveVacancySource(source, loader);
+  assert.equal(resolution.method, 'SOURCE_PROFILE');
+  assert.equal(resolution.resolvedUrl, profileUrl);
+});
+
+test('TextielLab current-vacancy wording is an explicit zero-vacancy state', () => {
+  const text = 'Actuele vacatures. Staan er geen vacatures open of staat die van jou er niet tussen? Stuur dan een open sollicitatie in.';
+  assert.equal(explicitlyZeroVacancies({ text }), true);
 });

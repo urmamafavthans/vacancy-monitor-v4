@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scanRunContext, selectRunSources } from '../src/config.js';
+import { FIRST_REPAIR_INSTITUTIONS, parseInstitutionList, scanRunContext, selectRunSources } from '../src/config.js';
 import { EXPANSION_STATES, FAILURE_CLASSES, expansionBatchId, expansionCounts, resultSignature, selectCapacityRefill, selectNextBatch, transitionExpansionSource } from '../src/expansion-state.js';
 import { hasEmploymentEvidence, isGenericNavigationTitle, verifyCandidate } from '../src/rules.js';
 import { explicitlyZeroVacancies } from '../src/zero-state.js';
+import { verifyJobPage } from '../src/verify.js';
+
+function page(url, html) { return { requestedUrl: url, finalUrl: url, html, text: String(html).replace(/<[^>]+>/g, ' '), error: null, method: 'CHEERIO' }; }
 
 const FALSE_POSITIVE_TITLES = ['Visit','Who we are','What we do','The building','Support us','Organization','Opening hours','Partners','Programme','Team','Shop','Newsletter','Zie ook','Bezoeken','Steun ons','Wie we zijn','Wat we doen','Het gebouw','The Family of Migrants','Now showing','HKU as a workplace','Applying step by step','Vacatures','Vacancies','Jobs','Careers'];
 test('rejects known v3.4 navigation and content false positives', () => { for (const title of FALSE_POSITIVE_TITLES) assert.equal(isGenericNavigationTitle(title), true, title); });
@@ -16,6 +19,36 @@ test('recognises explicit no-opening statements on confirmed vacancy pages', () 
   assert.equal(explicitlyZeroVacancies({ text: 'Currently, we have no job openings.' }), true);
   assert.equal(explicitlyZeroVacancies({ text: 'Currently we have no open positions.' }), true);
   assert.equal(explicitlyZeroVacancies({ text: 'Currently, we have two job openings.' }), false);
+});
+
+test('repair selection preserves pipe characters, selects exactly eight sources, and requires dry-run mode', () => {
+  const encoded = FIRST_REPAIR_INSTITUTIONS.join(';');
+  assert.deepEqual(parseInstitutionList(encoded), FIRST_REPAIR_INSTITUTIONS);
+  const sources = FIRST_REPAIR_INSTITUTIONS.map((institution) => ({ institution, enabled: false, expansionState: 'BLOCKED' }));
+  const context = scanRunContext({ REPAIR_SOURCES: encoded, DRY_RUN: 'true', AUTO_EXPANSION: 'true' });
+  assert.deepEqual(selectRunSources(sources, context).map((source) => source.institution), FIRST_REPAIR_INSTITUTIONS);
+  assert.throws(() => selectRunSources(sources, scanRunContext({ REPAIR_SOURCES: encoded })), /requires DRY_RUN=true/);
+});
+
+test('page-not-found titles are rejected as stale vacancy links', () => {
+  const sourceUrl = 'https://example.org/vacatures/';
+  const url = 'https://example.org/vacatures/old-role';
+  const result = verifyJobPage({ title: 'Old role', url, sourceUrl, method: 'DETAIL_LINK', identityProof: true }, page(url, '<html><head><title>Pagina niet gevonden</title></head><body><main><h1>Pagina niet gevonden</h1></main></body></html>'));
+  assert.equal(result.decision, 'REJECTED');
+  assert.equal(result.reason, 'job page not found');
+});
+
+test('past closing dates are rejected only when a scan timestamp is supplied', () => {
+  const sourceUrl = 'https://example.org/vacatures/';
+  const url = 'https://example.org/vacatures/producer';
+  const candidate = { title: 'Producer', url, sourceUrl, method: 'DETAIL_LINK', identityProof: true };
+  const jobPage = page(url, '<html><head><title>Producer</title></head><body><main><h1>Producer</h1><p>32 uur per week. Salaris volgens cao. Solliciteer uiterlijk 8 augustus 2026.</p></main></body></html>');
+  assert.equal(verifyJobPage(candidate, jobPage).decision, 'VERIFIED');
+  const expired = verifyJobPage(candidate, jobPage, '2026-08-10T12:00:00.000Z');
+  assert.equal(expired.decision, 'REJECTED');
+  assert.equal(expired.reason, 'closing date has passed');
+  const structured = verifyJobPage({ ...candidate, structured: { validThrough: '2026-08-08' } }, page(url, '<html><head><title>Producer</title></head><body><main><h1>Producer</h1><p>32 uur per week. Salaris volgens cao. Solliciteer nu.</p></main></body></html>'), '2026-08-10T12:00:00.000Z');
+  assert.equal(structured.reason, 'closing date has passed');
 });
 
 const POC_SOURCES = [

@@ -15,9 +15,17 @@ const EMPLOYMENT_EVIDENCE = /\b(?:apply|solliciteer|solliciteren|reageer|reagere
 function cleanText(value) { return String(value ?? '').replace(/\s+/g, ' ').trim(); }
 export function normalizeTitle(title) { return cleanText(title); }
 export function isGenericNavigationTitle(title) { return GENERIC_NAVIGATION_TITLES.has(normalizeTitle(title).toLowerCase()); }
+export function isMissingPageTitle(title) { return /^(?:404(?:\b|\s*[-–—|:])|not found\b|page not found\b|pagina niet gevonden\b|pagina bestaat niet\b)/i.test(normalizeTitle(title)); }
 export function hasEmploymentEvidence(text) { return EMPLOYMENT_EVIDENCE.test(String(text ?? '')); }
 export function isExplicitlyExcludedEmployment(text) { return EXCLUDED_EMPLOYMENT.test(String(text ?? '')); }
 export function isExcludedTitle(title) { return EXCLUDED_TITLE.test(normalizeTitle(title)); }
+export function isExcludedCandidateReference(title, url = '') {
+  if (isExcludedTitle(title) || isExplicitlyExcludedEmployment(title)) return true;
+  try {
+    const path = decodeURIComponent(new URL(url).pathname).toLowerCase();
+    return /(?:open[-_/](?:sollicitatie|application)|(?:^|[-_/])(?:stage-bij|vacature-stage|stagiair|stagiaire|internship|traineeship)(?:[-_/]|$))/.test(path);
+  } catch { return false; }
+}
 export function isVolunteerOnlyTitle(title) {
   const cleanTitle = normalizeTitle(title);
   return VOLUNTEER_TITLE.test(cleanTitle) && !PAID_VOLUNTEER_COORDINATION_TITLE.test(cleanTitle);

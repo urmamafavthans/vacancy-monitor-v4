@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 import { DISCOVERY_TERMS, KNOWN_ATS_HOST_HINTS, SOURCE_TERMS } from './config.js';
+import { applySourceProfile, isHomerunMarketingUrl, sourceProfile, sourceUrlAllowed } from './source-profiles.js';
 
 const GENERIC_BAD_SCHEMES = /^(?:mailto:|tel:|javascript:|data:)/i;
 const NON_HTML_ASSET = /\.(?:pdf|docx?|xlsx?|pptx?|zip|rar|7z|jpe?g|png|gif|webp|svg|mp[34]|mov|avi|wav)(?:$|[?#])/i;
@@ -22,6 +23,7 @@ export function normalizeHttpUrl(href, baseUrl) {
 export function isKnownAtsUrl(url) {
   try {
     const host = new URL(url).hostname.toLowerCase();
+    if (isHomerunMarketingUrl(url)) return false;
     return KNOWN_ATS_HOST_HINTS.some((hint) => host === hint || host.endsWith(`.${hint}`));
   } catch { return false; }
 }
@@ -109,13 +111,14 @@ function exploratoryLinks(page, entryOrigin) {
       return { ...link, score };
     }).filter((link) => link.score >= 3).sort((a, b) => b.score - a.score);
 }
-async function bestLoadedSource(urls, loader) {
+async function bestLoadedSource(urls, loader, source) {
   const unique = [...new Set(urls.filter(isHtmlDiscoveryCandidate))].slice(0, 10);
   const pages = await loader(unique);
   let best = null;
   for (const url of unique) {
     const page = pages.get(url);
     if (!page) continue;
+    if (!sourceUrlAllowed(source, page.finalUrl || page.requestedUrl)) continue;
     const score = scoreSourcePage(page);
     if (!best || score > best.score) best = { page, score };
   }
@@ -134,9 +137,18 @@ async function sitemapCandidates(entryUrl, loader) {
 }
 
 export async function resolveVacancySource(source, loader) {
+  source = applySourceProfile(source);
+  const profile = sourceProfile(source);
   const trace = [];
+  if (profile?.fixedVacancyUrl) {
+    const pages = await loader([profile.fixedVacancyUrl], { forceBrowser: profile.forceBrowserSource === true });
+    const page = pages.get(profile.fixedVacancyUrl);
+    const allowed = page && !page.error && sourceUrlAllowed(source, page.finalUrl || page.requestedUrl);
+    trace.push(`profile source=${profile.fixedVacancyUrl}; allowed=${Boolean(allowed)}`);
+    if (allowed) return { resolvedUrl: page.finalUrl, method: 'SOURCE_PROFILE', page, trace };
+  }
   if (source.resolvedVacancyUrl) {
-    const cached = await bestLoadedSource([source.resolvedVacancyUrl], loader);
+    const cached = await bestLoadedSource([source.resolvedVacancyUrl], loader, source);
     trace.push(`cached score=${cached?.score ?? 'unavailable'}`);
     if (cached && cached.score >= 6) return { resolvedUrl: cached.page.finalUrl, method: 'CACHED_SOURCE', page: cached.page, trace };
   }
@@ -145,14 +157,16 @@ export async function resolveVacancySource(source, loader) {
   if (!entry || entry.error) return { resolvedUrl: null, method: 'ENTRY_ERROR', page: entry, trace: [`entry load failed: ${entry?.error || 'unknown'}`] };
   const entryScore = scoreSourcePage(entry);
   trace.push(`entry score=${entryScore}`);
-  if (entryScore >= 6) return { resolvedUrl: entry.finalUrl, method: 'ENTRY_IS_SOURCE', page: entry, trace };
+  const entryAllowed = sourceUrlAllowed(source, entry.finalUrl || entry.requestedUrl);
+  if (!entryAllowed) trace.push(`entry origin rejected=${entry.finalUrl}`);
+  if (entryAllowed && entryScore >= 6) return { resolvedUrl: entry.finalUrl, method: 'ENTRY_IS_SOURCE', page: entry, trace };
   const entryJobLinks = jobPatternLinkCount(entry, source.jobUrlPattern);
   trace.push(`entry job-pattern links=${entryJobLinks}`);
-  if (entryJobLinks) return { resolvedUrl: entry.finalUrl, method: 'ENTRY_JOB_PATTERN', page: entry, trace };
+  if (entryAllowed && entryJobLinks) return { resolvedUrl: entry.finalUrl, method: 'ENTRY_JOB_PATTERN', page: entry, trace };
   const direct = sourceCandidateLinks(entry);
   trace.push(`direct vacancy links=${direct.length}`);
   if (direct.length) {
-    const best = await bestLoadedSource(direct.map((item) => item.url), loader);
+    const best = await bestLoadedSource(direct.map((item) => item.url), loader, source);
     if (best && best.score >= 6) return { resolvedUrl: best.page.finalUrl, method: isKnownAtsUrl(best.page.finalUrl) ? 'EXTERNAL_ATS' : 'VACANCY_LINK', page: best.page, trace: [...trace, `direct source score=${best.score}`] };
   }
   if (entry.method === 'CHEERIO' && !direct.length) {
@@ -160,12 +174,12 @@ export async function resolveVacancySource(source, loader) {
     const rendered = renderedPages.get(source.entryUrl);
     const renderedScore = scoreSourcePage(rendered);
     trace.push(`browser entry score=${renderedScore}`);
-    if (rendered && !rendered.error && renderedScore >= 6) return { resolvedUrl: rendered.finalUrl, method: 'ENTRY_BROWSER_VALIDATED', page: rendered, trace };
+    if (rendered && !rendered.error && sourceUrlAllowed(source, rendered.finalUrl || rendered.requestedUrl) && renderedScore >= 6) return { resolvedUrl: rendered.finalUrl, method: 'ENTRY_BROWSER_VALIDATED', page: rendered, trace };
   }
   const sitemap = await sitemapCandidates(entry.finalUrl, loader);
   trace.push(`sitemap candidates=${sitemap.length}`);
   if (sitemap.length) {
-    const best = await bestLoadedSource(sitemap, loader);
+    const best = await bestLoadedSource(sitemap, loader, source);
     if (best && best.score >= 6) return { resolvedUrl: best.page.finalUrl, method: 'SITEMAP', page: best.page, trace: [...trace, `sitemap source score=${best.score}`] };
   }
   const origin = new URL(entry.finalUrl).origin;
@@ -180,11 +194,12 @@ export async function resolveVacancySource(source, loader) {
     for (const url of urls) {
       const page = pages.get(url);
       if (!page || page.error) continue;
+      if (!sourceUrlAllowed(source, page.finalUrl || page.requestedUrl)) continue;
       const selfScore = scoreSourcePage(page);
       if (selfScore >= 6) return { resolvedUrl: page.finalUrl, method: `SAME_DOMAIN_DEPTH_${depth}`, page, trace: [...trace, `depth ${depth} source score=${selfScore}`] };
       const directLinks = sourceCandidateLinks(page);
       if (directLinks.length) {
-        const best = await bestLoadedSource(directLinks.map((item) => item.url), loader);
+        const best = await bestLoadedSource(directLinks.map((item) => item.url), loader, source);
         if (best && best.score >= 6) return { resolvedUrl: best.page.finalUrl, method: isKnownAtsUrl(best.page.finalUrl) ? 'EXTERNAL_ATS' : `DISCOVERED_DEPTH_${depth}`, page: best.page, trace: [...trace, `depth ${depth} linked source score=${best.score}`] };
       }
       next.push(...exploratoryLinks(page, origin));
