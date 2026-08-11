@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import { isKnownAtsUrl } from './discovery.js';
-import { hasEmploymentEvidence, isExcludedTitle, isExplicitlyExcludedEmployment, isGenericNavigationTitle, isVolunteerOnlyTitle, normalizeTitle, verifyCandidate } from './rules.js';
+import { expiredClosingDate } from './normalize.js';
+import { hasEmploymentEvidence, isExcludedCandidateReference, isExcludedTitle, isExplicitlyExcludedEmployment, isGenericNavigationTitle, isMissingPageTitle, isVolunteerOnlyTitle, normalizeTitle, verifyCandidate } from './rules.js';
 export { hasEmploymentEvidence, isExplicitlyExcludedEmployment, isGenericNavigationTitle, normalizeTitle, verifyCandidate };
 
 const APPLY_TEXT = /\b(?:apply|solliciteer|solliciteren|reageer|application|aanmelden)\b/i;
@@ -84,16 +85,19 @@ function resolvedTitle(candidate, headings, documentTitle, finalUrl) {
 }
 function focusedJobText($) {
   $('style,script,noscript,svg,nav,footer,header').remove();
-  const root = $('main').first().length ? $('main').first() : ($('article').first().length ? $('article').first() : $('body'));
-  return cleanText(root.text()).slice(0, 50000);
+  const roots = [$('main').first(), $('article').first(), $('body')];
+  const texts = roots.filter((root) => root.length).map((root) => cleanText(root.text()));
+  return (texts.find((text) => text.length >= 80) || texts.sort((a, b) => b.length - a.length)[0] || '').slice(0, 50000);
 }
-export function verifyJobPage(candidate, page) {
+export function verifyJobPage(candidate, page, scanTime) {
   const originalTitle = cleanDetailTitle(candidate.title);
   if (!originalTitle) return { decision: 'REJECTED', reason: 'missing title', evidence: '', employmentText: '', title: '' };
+  if (isExcludedCandidateReference(originalTitle, candidate.url)) return { decision: 'REJECTED', reason: 'excluded employment type', evidence: candidate.url || originalTitle, employmentText: candidate.employmentText || '', title: originalTitle };
   if (isVolunteerOnlyTitle(originalTitle)) return { decision: 'REJECTED', reason: 'volunteer-only title', evidence: originalTitle, employmentText: candidate.employmentText || '', title: originalTitle };
   if (!page || page.error || !page.html) return { decision: 'ERROR', reason: 'job page could not be loaded', evidence: page?.error || '', employmentText: '', title: originalTitle };
   const $ = cheerio.load(page.html);
   const headings = cleanHeadings($); const documentTitle = cleanDocumentTitle($);
+  if (isMissingPageTitle(documentTitle) || headings.some(isMissingPageTitle)) return { decision: 'REJECTED', reason: 'job page not found', evidence: documentTitle || headings.join(' | '), employmentText: '', title: originalTitle };
   const finalUrl = page.finalUrl || candidate.url;
   const title = resolvedTitle(candidate, headings, documentTitle, finalUrl);
   if (!title) return { decision: 'REJECTED', reason: 'missing title', evidence: '', employmentText: '', title: '' };
@@ -106,6 +110,8 @@ export function verifyJobPage(candidate, page) {
   const relevant = detailPage ? cleanText(mainText) : cleanText(candidate.inlineSectionText || candidate.employmentText || mainText);
   const employmentText = candidate.method === 'VACANCY_DOCUMENT_LINK' ? cleanText(`${candidate.employmentText || ''} ${relevant}`) : relevant;
   if (isExplicitlyExcludedEmployment(employmentText)) return { decision: 'REJECTED', reason: 'excluded employment type', evidence: employmentText.slice(0, 500), employmentText, title };
+  const expired = expiredClosingDate(`${candidate.structured?.validThrough || ''} ${employmentText}`, scanTime);
+  if (expired) return { decision: 'REJECTED', reason: 'closing date has passed', evidence: expired, employmentText, title };
 
   const identitySignals = [];
   const headingText = headings.join(' ');

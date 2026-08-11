@@ -8,6 +8,7 @@ import { normalizeVerifiedVacancy } from './normalize.js';
 import { appendDiagnostics, createSheetsClient, ensureExpansionColumns, readConfig, readUrlMaster, setConfigValue, setConfigValues, updateExpansionSources, updateResolvedSource, updateSourceStatus, upsertVerifiedVacancies } from './sheets.js';
 import { verifyJobPage } from './verify.js';
 import { explicitlyZeroVacancies } from './zero-state.js';
+import { applySourceProfile, sourceProfile } from './source-profiles.js';
 
 function sameUrl(a, b) { try { const x = new URL(a); const y = new URL(b); x.hash = ''; y.hash = ''; return x.toString().replace(/\/$/, '') === y.toString().replace(/\/$/, ''); } catch { return a === b; } }
 function errorText(error) { return error?.stack || error?.message || String(error); }
@@ -127,10 +128,11 @@ async function main() {
   console.log(`Vacancy Monitor v4 ${context.label}: ${enabled.length} source(s)${context.dryRun ? ' [DRY RUN]' : ''}.`);
 
   for (const source of enabled) {
+    const scanSource = applySourceProfile(source);
     console.log(`\n[${source.institution}] ENTRY ${source.entryUrl}`);
     if (!context.dryRun) await updateSourceStatus(client, source, { lastChecked: runTime, status: source.status || 'Not checked', activeVacancies: source.activeVacancies, notes: 'Automated expansion scan started' });
     try {
-      const resolution = await resolveVacancySource(source, loadPages);
+      const resolution = await resolveVacancySource(scanSource, loadPages);
       if (!resolution.resolvedUrl) {
         const error = resolution.method === 'ENTRY_ERROR';
         if (error) technicalErrors += 1;
@@ -148,7 +150,7 @@ async function main() {
       if (!context.dryRun) await updateResolvedSource(client, source, resolvedUrl);
       diagnostics.push(diagnosticRow({ runTime, runId, institution: source.institution, entryUrl: source.entryUrl, resolvedSourceUrl: resolvedUrl, route: 'ENTRY', extractionMethod: resolution.method, decision: 'VERIFIED', reason: 'Vacancy source resolved', evidence: resolution.trace.join(' | ') }));
       console.log(`[${source.institution}] SOURCE ${resolvedUrl} via ${resolution.method}`);
-      const candidates = extractCandidates(sourcePage, source);
+      const candidates = extractCandidates(sourcePage, scanSource);
       console.log(`[${source.institution}] candidates=${candidates.length}`);
 
       if (!candidates.length) {
@@ -163,12 +165,12 @@ async function main() {
       }
 
       const detailUrls = [...new Set(candidates.filter((candidate) => !sameUrl(candidate.url, resolvedUrl)).map((candidate) => candidate.url))].slice(0, 25);
-      const detailPages = await loadPages(detailUrls);
+      const detailPages = await loadPages(detailUrls, { forceBrowser: sourceProfile(scanSource)?.forceBrowserDetails === true });
       const candidateResults = [];
       let sourceVerified = 0;
       for (const candidate of candidates) {
         const page = sameUrl(candidate.url, resolvedUrl) ? sourcePage : detailPages.get(candidate.url);
-        const verification = verifyJobPage(candidate, page);
+        const verification = verifyJobPage(candidate, page, runTime);
         const displayTitle = verification.title || candidate.title;
         candidateResults.push(`${verification.decision}|${displayTitle}|${candidate.url}`);
         diagnostics.push(diagnosticRow({ runTime, runId, institution: source.institution, entryUrl: source.entryUrl, resolvedSourceUrl: resolvedUrl, candidateTitle: displayTitle, candidateUrl: candidate.url, route: 'JOB', extractionMethod: `${candidate.method}/${page?.method || 'NO_PAGE'}`, decision: verification.decision, reason: verification.reason, evidence: verification.evidence }));

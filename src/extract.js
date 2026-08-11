@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import { hasEmploymentEvidence, isGenericNavigationTitle, normalizeTitle } from './rules.js';
 import { isKnownAtsUrl, normalizeHttpUrl } from './discovery.js';
+import { candidateUrlAllowed, sourceProfile } from './source-profiles.js';
 
 const GENERIC_LINK_TEXT = /^(?:read more|learn more|more|view|view vacancy|hier(?: de| deze)?(?: hele| volledige)? vacature|bekijk(?: de| deze)? vacature|lees(?: hier)?(?: de| deze)?(?: hele| volledige)? vacature(?: en solliciteer)?|solliciteer(?: hier)?|apply(?: now)?|details?)[.!\s]*$/i;
 const DETAIL_PATH = /(?:\/vacature-[^/?#]+|\/(?:vacatures?|vacancies|vacancy|jobs?|careers?)\/[^/?#]{2,}|\/jobs?\/\d+)/i;
@@ -52,9 +53,11 @@ function nearestPrecedingHeading($, element) {
   }
   return '';
 }
-function candidateTitleFromAnchor($, element) {
+function candidateTitleFromAnchor($, element, source) {
   const anchor = $(element); let title = cleanText(anchor.text());
   const container = anchor.closest('article, li, section, [class*="job"], [class*="vacan"], [class*="career"], [class*="position"], [class*="role"], [data-job]');
+  const embeddedHeading = cleanText(anchor.find('h1,h2,h3,h4,h5,h6').first().text()) || cleanText(container.find('h1,h2,h3,h4,h5,h6').first().text());
+  if (sourceProfile(source)?.preferEmbeddedHeading && embeddedHeading) title = embeddedHeading;
   if (!title || GENERIC_LINK_TEXT.test(title) || (CTA_TEXT.test(title) && !DESCRIPTIVE_VACANCY_TITLE.test(title))) {
     const preceding = nearestPrecedingHeading($, element);
     const containerHeading = cleanText(container.find('h1,h2,h3,h4,h5,h6').first().text());
@@ -74,7 +77,8 @@ function extractLinkedCandidates(html, pageUrl, source) {
     const strongCta = CTA_TEXT.test(anchorText);
     const vacancyDocument = strongCta && /\.pdf(?:$|[?#])/i.test(url);
     if (!detailLike && !strongCta) return;
-    const { title, container } = candidateTitleFromAnchor($, element);
+    if (!candidateUrlAllowed(source, url)) return;
+    const { title, container } = candidateTitleFromAnchor($, element, source);
     if (!title || isGenericNavigationTitle(title)) return;
     candidates.push({
       title,
@@ -102,13 +106,21 @@ function extractInlineCandidates(html, pageUrl) {
 export function extractCandidates(page, source) {
   if (!page?.html || page.error) return [];
   const pageUrl = page.finalUrl || page.requestedUrl; const candidates = [];
-  for (const job of extractJobPostings(page.html)) {
+  const structuredJobs = sourceProfile(source)?.ignoreStructuredJobs ? [] : extractJobPostings(page.html);
+  for (const job of structuredJobs) {
     const title = normalizeTitle(job.title || job.name); if (!title || isGenericNavigationTitle(title)) continue;
     const url = normalizeHttpUrl(job.url, pageUrl) || pageUrl;
+    if (!candidateUrlAllowed(source, url)) continue;
     candidates.push({ title, url, sourceUrl: pageUrl, method: 'JSON_LD_JOBPOSTING', identityProof: true, employmentText: structuredEmploymentText(job), structured: job });
   }
   candidates.push(...extractLinkedCandidates(page.html, pageUrl, source));
   candidates.push(...extractInlineCandidates(page.html, pageUrl));
   const seen = new Set();
-  return candidates.filter((candidate) => { const key = `${candidate.url}\n${candidate.title.toLowerCase()}`; if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 25);
+  return candidates.filter((candidate) => {
+    const detailPage = candidate.url.replace(/\/$/, '') !== pageUrl.replace(/\/$/, '');
+    const key = detailPage ? candidate.url : `${candidate.url}\n${candidate.title.toLowerCase()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 25);
 }

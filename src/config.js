@@ -1,3 +1,5 @@
+import { FIRST_REPAIR_INSTITUTIONS } from './source-profiles.js';
+
 export const SHEETS = Object.freeze({
   URL_MASTER: 'URL_MASTER',
   VACANCY_LOG: 'VACANCY_LOG',
@@ -31,24 +33,37 @@ function enabledFlag(value) {
   return String(value ?? '').toLowerCase() === 'true';
 }
 
+export function parseInstitutionList(value) {
+  return [...new Set(String(value || '').split(';').map((item) => item.trim()).filter(Boolean))];
+}
+
 export function scanRunContext(env = process.env) {
   const pocOnly = enabledFlag(env.POC_ONLY);
   const autoExpansion = enabledFlag(env.AUTO_EXPANSION);
   const batchSize = Math.max(1, Number(env.EXPANSION_BATCH_SIZE || 6));
   const maxAttempts = Math.max(2, Number(env.EXPANSION_MAX_ATTEMPTS || 4));
+  const repairInstitutions = parseInstitutionList(env.REPAIR_SOURCES);
   return Object.freeze({
     pocOnly,
     autoExpansion,
     batchSize,
     maxAttempts,
     dryRun: enabledFlag(env.DRY_RUN),
+    repairInstitutions,
     allowAdditionalEnabled: enabledFlag(env.ALLOW_ADDITIONAL_ENABLED),
-    label: pocOnly ? 'POC' : autoExpansion ? 'Automated expansion' : 'Expansion',
+    label: repairInstitutions.length ? 'First repair batch' : pocOnly ? 'POC' : autoExpansion ? 'Automated expansion' : 'Expansion',
     statePrefix: pocOnly ? 'POC' : 'EXPANSION',
   });
 }
 
 export function selectRunSources(sources, context) {
+  if (context.repairInstitutions?.length) {
+    if (!context.dryRun) throw new Error('Repair-batch safety gate failed: REPAIR_SOURCES requires DRY_RUN=true.');
+    const selected = context.repairInstitutions.map((institution) => sources.find((source) => source.institution === institution));
+    const missing = context.repairInstitutions.filter((_, index) => !selected[index]);
+    if (missing.length) throw new Error(`Repair-batch safety gate failed: missing=${missing.join(' | ')}`);
+    return selected;
+  }
   if (context.autoExpansion) {
     const active = sources.filter((source) => source.expansionState === 'TESTING');
     if (!active.length) throw new Error('No automated expansion batch is active.');
@@ -72,6 +87,8 @@ export const KNOWN_ATS_HOST_HINTS = Object.freeze([
   'recruitee.com','teamtailor.com','personio.de','personio.com','greenhouse.io','lever.co',
   'homerun.co','afasinsite.nl','successfactors.com','smartrecruiters.com','workable.com',
 ]);
+
+export { FIRST_REPAIR_INSTITUTIONS };
 
 export const SOURCE_TERMS = /(?:vacatures?|vacancies|vacancy|jobs?|careers?|werken[\s-]*bij|join[\s-]*us|employment|opportunit(?:y|ies)|recruitment)/i;
 // Discovery deliberately avoids generic institution-name words such as "museum" or "instituut".

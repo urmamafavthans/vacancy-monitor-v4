@@ -75,23 +75,24 @@ jobs:
           FORCE_DUE: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.force_due == true) }}
 
       - name: Run regression tests
-        if: steps.gate.outputs.should_scan == 'true'
+        if: github.event_name == 'pull_request' || steps.gate.outputs.should_scan == 'true'
         run: npm test
 
       - name: Install Chromium for browser fallback
-        if: steps.gate.outputs.should_scan == 'true'
+        if: github.event_name == 'pull_request' || steps.gate.outputs.should_scan == 'true'
         run: npx playwright install --with-deps chromium
 
       - id: scan
-        name: Run six-source automated expansion batch
-        if: steps.gate.outputs.should_scan == 'true'
+        name: Run controlled expansion or repair dry run
+        if: github.event_name == 'pull_request' || steps.gate.outputs.should_scan == 'true'
         run: npm run scan
         env:
           SPREADSHEET_ID: 1g_2mRUa8M7DouWljcZyDuj_oLKdZiyLHS5SeBOTbVOE
           CRAWLEE_STORAGE_DIR: ${{ runner.temp }}/vacancy-monitor-crawlee
-          AUTO_EXPANSION: 'true'
-          EXPANSION_BATCH_SIZE: '6'
+          AUTO_EXPANSION: ${{ github.event_name != 'pull_request' }}
+          EXPANSION_BATCH_SIZE: ${{ github.event_name == 'pull_request' && '8' || '6' }}
           EXPANSION_MAX_ATTEMPTS: '4'
+          REPAIR_SOURCES: ${{ github.event_name == 'pull_request' && 'Gielissen;eXpo eXpert;Maritiem Museum Rotterdam;Next Nature;Museum Boijmans Van Beuningen | Depot;Dutch Design Foundation;V2_ Lab for the Unstable Media;TextielMuseum | TextielLab' || '' }}
           DRY_RUN: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
           CI: 'true'
 

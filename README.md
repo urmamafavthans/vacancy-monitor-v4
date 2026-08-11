@@ -41,6 +41,8 @@ Crawlee uses `CheerioCrawler` first. `PlaywrightCrawler` is used only when the H
 
 Both scan paths run regression tests before crawling. If tests fail, no scan is executed.
 
+Pull requests run a read-only first-repair validation for eight named sources. The source list uses semicolons because two institution names contain `|`. Source profiles remain isolated to those institutions; global checks reject missing pages and postings whose closing date has passed at scan time.
+
 The controller requires two matching clean scans. Every candidate must be verified or deliberately rejected, and a zero-vacancy result requires an explicit statement on the official source. `AMBIGUOUS` and `ERROR` outcomes cannot increase the clean streak.
 
 ## Legacy Apps Script
