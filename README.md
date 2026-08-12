@@ -41,7 +41,9 @@ Crawlee uses `CheerioCrawler` first. `PlaywrightCrawler` is used only when the H
 
 Both scan paths run regression tests before crawling. If tests fail, no scan is executed.
 
-Pull requests run a read-only first-repair validation for eight named sources. The source list uses semicolons because two institution names contain `|`. Source profiles remain isolated to those institutions; global checks reject missing pages and postings whose closing date has passed at scan time.
+Pull requests run a read-only second-repair validation for Gielissen, eXpo eXpert, Next Nature, Museum Boijmans Van Beuningen | Depot, and V2_. The source list uses semicolons because institution names may contain `|`. Source profiles remain isolated to named institutions; global checks reject missing pages and postings whose closing date has passed at scan time.
+
+Gielissen vacancies use role-card locations instead of inheriting the source-level Eindhoven default. The established travel estimates are 30 minutes for Eindhoven and Helmond, 100 minutes for Amsterdam, and 105 minutes for Alblasserdam.
 
 The controller requires two matching clean scans. Every candidate must be verified or deliberately rejected, and a zero-vacancy result requires an explicit statement on the official source. `AMBIGUOUS` and `ERROR` outcomes cannot increase the clean streak.
 

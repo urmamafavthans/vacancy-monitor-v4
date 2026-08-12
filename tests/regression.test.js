@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FIRST_REPAIR_INSTITUTIONS, parseInstitutionList, scanRunContext, selectRunSources } from '../src/config.js';
+import { FIRST_REPAIR_INSTITUTIONS, SECOND_REPAIR_INSTITUTIONS, parseInstitutionList, scanRunContext, selectRunSources } from '../src/config.js';
 import { EXPANSION_STATES, FAILURE_CLASSES, expansionBatchId, expansionCounts, resultSignature, selectCapacityRefill, selectNextBatch, transitionExpansionSource } from '../src/expansion-state.js';
 import { hasEmploymentEvidence, isGenericNavigationTitle, verifyCandidate } from '../src/rules.js';
 import { explicitlyZeroVacancies } from '../src/zero-state.js';
@@ -28,6 +28,15 @@ test('repair selection preserves pipe characters, selects exactly eight sources,
   const context = scanRunContext({ REPAIR_SOURCES: encoded, DRY_RUN: 'true', AUTO_EXPANSION: 'true' });
   assert.deepEqual(selectRunSources(sources, context).map((source) => source.institution), FIRST_REPAIR_INSTITUTIONS);
   assert.throws(() => selectRunSources(sources, scanRunContext({ REPAIR_SOURCES: encoded })), /requires DRY_RUN=true/);
+});
+
+test('second repair selection preserves pipe characters and selects exactly five sources', () => {
+  const encoded = SECOND_REPAIR_INSTITUTIONS.join(';');
+  assert.deepEqual(parseInstitutionList(encoded), SECOND_REPAIR_INSTITUTIONS);
+  const sources = SECOND_REPAIR_INSTITUTIONS.map((institution) => ({ institution, enabled: false, expansionState: 'BLOCKED' }));
+  const context = scanRunContext({ REPAIR_SOURCES: encoded, DRY_RUN: 'true' });
+  assert.deepEqual(selectRunSources(sources, context).map((source) => source.institution), SECOND_REPAIR_INSTITUTIONS);
+  assert.equal(context.label, 'Repair batch');
 });
 
 test('page-not-found titles are rejected as stale vacancy links', () => {
