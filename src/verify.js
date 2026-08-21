@@ -107,7 +107,9 @@ export function verifyJobPage(candidate, page, scanTime) {
 
   const mainText = focusedJobText($);
   const detailPage = !sameUrl(finalUrl, candidate.sourceUrl);
-  const relevant = detailPage ? cleanText(mainText) : cleanText(candidate.inlineSectionText || candidate.employmentText || mainText);
+  const relevant = detailPage
+    ? cleanText(candidate.allowSourceEmploymentFallback ? `${candidate.employmentText || ''} ${mainText}` : mainText)
+    : cleanText(candidate.inlineSectionText || candidate.employmentText || mainText);
   const employmentText = candidate.method === 'VACANCY_DOCUMENT_LINK' ? cleanText(`${candidate.employmentText || ''} ${relevant}`) : relevant;
   if (isExplicitlyExcludedEmployment(employmentText)) return { decision: 'REJECTED', reason: 'excluded employment type', evidence: employmentText.slice(0, 500), employmentText, title };
   const expired = expiredClosingDate(`${candidate.structured?.validThrough || ''} ${employmentText}`, scanTime);

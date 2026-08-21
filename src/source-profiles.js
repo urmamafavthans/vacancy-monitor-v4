@@ -9,15 +9,30 @@ export const FIRST_REPAIR_INSTITUTIONS = Object.freeze([
   'TextielMuseum | TextielLab',
 ]);
 
+export const SECOND_REPAIR_INSTITUTIONS = Object.freeze([
+  'Gielissen',
+  'eXpo eXpert',
+  'Next Nature',
+  'Museum Boijmans Van Beuningen | Depot',
+  'V2_ Lab for the Unstable Media',
+]);
+
 const PROFILES = new Map([
   ['Gielissen', {
     fixedVacancyUrl: 'https://www.gielissen.com/nl/werken-bij/',
     forceBrowserSource: true,
     jobUrlPattern: '^/nl/werken-bij/[^/]+/?$',
+    candidateLocationTravelMinutes: Object.freeze({
+      Eindhoven: 30,
+      Helmond: 30,
+      Amsterdam: 100,
+      Alblasserdam: 105,
+    }),
     preferEmbeddedHeading: true,
     requireEntryOrigin: true,
   }],
   ['eXpo eXpert', {
+    allowSourceEmploymentFallback: true,
     jobUrlPattern: '^/vacatures/[^/]+/?$',
     forceBrowserDetails: true,
     ignoreStructuredJobs: true,
@@ -27,12 +42,20 @@ const PROFILES = new Map([
     jobUrlPattern: '^/o/[^/]+/?$',
   }],
   ['Next Nature', {
-    jobUrlPattern: '^/o/[^/]+/?$',
+    fixedVacancyUrl: 'https://jobs.nextnature.net/',
+    forceBrowserSource: true,
+    jobUrlPattern: '^/(?!about(?:-us)?/?$|privacy(?:-policy)?/?$|terms(?:-and-conditions)?/?$)[^/]+(?:-[^/]+)+/?$',
+    preferEmbeddedHeading: true,
     requireEntryOrigin: true,
+    requireSourceEmploymentEvidence: true,
   }],
   ['Museum Boijmans Van Beuningen | Depot', {
-    jobUrlPattern: '^/o/[^/]+/?$',
+    fixedVacancyUrl: 'https://vacature.boijmans.nl/',
+    forceBrowserSource: true,
+    jobUrlPattern: '^/[^/]+-\\d+/?$',
+    preferEmbeddedHeading: true,
     requireEntryOrigin: true,
+    requireSourceEmploymentEvidence: true,
   }],
   ['Dutch Design Foundation', {
     jobUrlPattern: '^/updates/vacature-[^/?#]+/?$',

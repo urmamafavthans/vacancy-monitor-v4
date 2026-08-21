@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { sourceProfile } from './source-profiles.js';
 function cleanText(value) { return String(value ?? '').replace(/\s+/g, ' ').trim(); }
 function canonicalUrl(value) {
   try {
@@ -51,6 +52,18 @@ function weeklyHours(text) {
   if (options) return options;
   return firstMatch(value, /\b\d+(?:[.,]\d+)?\s*(?:-|–|—|tot|to)?\s*\d*(?:[.,]\d+)?\s*(?:uur|hours?)(?:\s*(?:per\s+week|p\/?w|week))?\b/i);
 }
+export function vacancyLocation(candidate, source) {
+  const fallback = { city: source.city, travelTimeMinutes: source.travelTimeMinutes };
+  const locations = sourceProfile(source)?.candidateLocationTravelMinutes;
+  if (!locations) return fallback;
+  const structuredLocation = candidate?.structured?.jobLocation;
+  const structuredText = typeof structuredLocation === 'string' ? structuredLocation : JSON.stringify(structuredLocation || '');
+  const evidence = cleanText(`${structuredText} ${candidate?.employmentText || ''}`);
+  for (const [city, travelTimeMinutes] of Object.entries(locations)) {
+    if (new RegExp(`\\b${city.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}\\b`, 'i').test(evidence)) return { city, travelTimeMinutes };
+  }
+  return fallback;
+}
 export function normalizeVerifiedVacancy(candidate, source, verification, nowIso) {
   const structured = candidate.structured || {};
   const title = cleanText(verification.title || candidate.title);
@@ -59,5 +72,6 @@ export function normalizeVerifiedVacancy(candidate, source, verification, nowIso
   const hours = weeklyHours(evidenceText);
   const closing = dateValue(structured.validThrough) || closingDate(evidenceText, nowIso); const posted = dateValue(structured.datePosted);
   const fp = fingerprint(source, title, candidate.url, candidate.sourceUrl);
-  return { fingerprint: fp, values: [nowIso, nowIso, source.institution, title, '', canonicalUrl(candidate.url), canonicalUrl(candidate.sourceUrl), source.city, posted, closing, hours, contractMode(evidenceText), '', source.travelTimeMinutes, 'VERIFIED', fp, `${candidate.method}; ${verification.evidence}`.slice(0, 1000)] };
+  const location = vacancyLocation(candidate, source);
+  return { fingerprint: fp, values: [nowIso, nowIso, source.institution, title, '', canonicalUrl(candidate.url), canonicalUrl(candidate.sourceUrl), location.city, posted, closing, hours, contractMode(evidenceText), '', location.travelTimeMinutes, 'VERIFIED', fp, `${candidate.method}; ${verification.evidence}`.slice(0, 1000)] };
 }

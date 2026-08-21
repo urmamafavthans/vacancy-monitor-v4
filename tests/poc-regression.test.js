@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { isKnownAtsUrl, resolveVacancySource, scoreSourcePage } from '../src/discovery.js';
 import { extractCandidates } from '../src/extract.js';
 import { needsBrowserValidation, pageFromPdfText } from '../src/loader.js';
-import { normalizeVerifiedVacancy } from '../src/normalize.js';
+import { normalizeVerifiedVacancy, vacancyLocation } from '../src/normalize.js';
 import { verifyJobPage } from '../src/verify.js';
 import { applySourceProfile, candidateUrlAllowed, sourceProfile } from '../src/source-profiles.js';
 import { explicitlyZeroVacancies } from '../src/zero-state.js';
@@ -194,6 +194,8 @@ test('source profiles recognise the repaired institutions site-specific role pat
     ['Gielissen', 'https://www.gielissen.com/nl/werken-bij/experience-designer/'],
     ['eXpo eXpert', 'https://expoexpert.nl/vacatures/projectmanager'],
     ['Maritiem Museum Rotterdam', 'https://werkenbij.maritiemmuseum.nl/o/planner-coordinator'],
+    ['Next Nature', 'https://jobs.nextnature.net/meewerk-stage-content-creator'],
+    ['Museum Boijmans Van Beuningen | Depot', 'https://vacature.boijmans.nl/technisch-gebouwbeheerder-2'],
     ['Dutch Design Foundation', 'https://www.dutchdesignfoundation.com/updates/vacature-lid-raad-van-toezicht-financieel-governance/'],
     ['V2_ Lab for the Unstable Media', 'https://v2.nl/blog/vacancy-public-events-host/'],
   ];
@@ -209,6 +211,44 @@ test('eXpo eXpert ignores misleading structured jobs and uses visible role headi
   assert.deepEqual(candidates.map((candidate) => candidate.title), ['Projectmanager']);
   const detail = page('https://expoexpert.nl/vacatures/projectmanager', '<html><head><title>Vacature - Projectmanager</title></head><body><main></main><section><h1>Projectmanager</h1><p>Fulltime functie van 38 uur. Arbeidsvoorwaarden volgens CAO Tentoonstellingsbouw.</p><p>Solliciteer nu.</p></section></body></html>');
   assert.equal(verifyJobPage(candidates[0], detail).decision, 'VERIFIED');
+});
+
+test('eXpo eXpert can use visible source-card hours when the rendered detail body is incomplete', () => {
+  const source = applySourceProfile({ institution: 'eXpo eXpert', jobUrlPattern: '' });
+  const sourceUrl = 'https://expoexpert.nl/over-ons/werken-bij-expo-expert';
+  const candidates = extractCandidates(page(sourceUrl, '<html><body><main><h1>Onze vacatures</h1><article class="vacancy-card"><a href="/vacatures/projectmanager"><h3>Projectmanager</h3><p>Fulltime functie van 38 uur. Lees meer</p></a></article></main></body></html>'), source);
+  const detail = page(candidates[0].url, '<html><head><title>Vacature - Projectmanager</title></head><body><main><h1>Projectmanager</h1></main></body></html>');
+  assert.equal(candidates[0].allowSourceEmploymentFallback, true);
+  assert.equal(verifyJobPage(candidates[0], detail).decision, 'VERIFIED');
+});
+
+test('Homerun root-slug profiles keep job cards and discard unsupported navigation links', () => {
+  const cases = [
+    {
+      institution: 'Museum Boijmans Van Beuningen | Depot',
+      sourceUrl: 'https://vacature.boijmans.nl/',
+      html: '<html><body><a href="/about-us">Over ons</a><article class="job-card"><a href="/technisch-gebouwbeheerder-2"><h3>Technisch gebouwbeheerder</h3><p>Fulltime, 36 uur</p></a></article></body></html>',
+      expected: 'Technisch gebouwbeheerder',
+    },
+    {
+      institution: 'Next Nature',
+      sourceUrl: 'https://jobs.nextnature.net/',
+      html: '<html><body><a href="/about-us">About us</a><article class="job-card"><a href="/museum-medewerker"><h3>Museum medewerker</h3><p>Fulltime functie van 38 uur in Eindhoven</p></a></article></body></html>',
+      expected: 'Museum medewerker',
+    },
+  ];
+  for (const item of cases) {
+    const source = applySourceProfile({ institution: item.institution, jobUrlPattern: '' });
+    assert.deepEqual(extractCandidates(page(item.sourceUrl, item.html), source).map((candidate) => candidate.title), [item.expected]);
+  }
+});
+
+test('Gielissen role cards override source-level city and travel estimates', () => {
+  const source = { institution: 'Gielissen', city: 'Eindhoven', travelTimeMinutes: 30 };
+  assert.deepEqual(vacancyLocation({ employmentText: 'Senior projectmanager interieurbouw Helmond Interiors 40 uur HBO' }, source), { city: 'Helmond', travelTimeMinutes: 30 });
+  assert.deepEqual(vacancyLocation({ employmentText: 'Werkvoorbereider interieurbouw Alblasserdam Interiors 32 - 40 uur MBO' }, source), { city: 'Alblasserdam', travelTimeMinutes: 105 });
+  assert.deepEqual(vacancyLocation({ employmentText: 'Sitemanager Turnkey Amsterdam Turnkey 40 uur MBO' }, source), { city: 'Amsterdam', travelTimeMinutes: 100 });
+  assert.deepEqual(vacancyLocation({ employmentText: 'Experience designer Eindhoven Exhibitions & Events 40 uur HBO' }, source), { city: 'Eindhoven', travelTimeMinutes: 30 });
 });
 
 test('open applications and internship URLs are rejected before ambiguous page verification', () => {

@@ -1,4 +1,4 @@
-import { FIRST_REPAIR_INSTITUTIONS } from './source-profiles.js';
+import { FIRST_REPAIR_INSTITUTIONS, SECOND_REPAIR_INSTITUTIONS } from './source-profiles.js';
 
 export const SHEETS = Object.freeze({
   URL_MASTER: 'URL_MASTER',
@@ -51,7 +51,7 @@ export function scanRunContext(env = process.env) {
     dryRun: enabledFlag(env.DRY_RUN),
     repairInstitutions,
     allowAdditionalEnabled: enabledFlag(env.ALLOW_ADDITIONAL_ENABLED),
-    label: repairInstitutions.length ? 'First repair batch' : pocOnly ? 'POC' : autoExpansion ? 'Automated expansion' : 'Expansion',
+    label: repairInstitutions.length ? 'Repair batch' : pocOnly ? 'POC' : autoExpansion ? 'Automated expansion' : 'Expansion',
     statePrefix: pocOnly ? 'POC' : 'EXPANSION',
   });
 }
@@ -88,7 +88,7 @@ export const KNOWN_ATS_HOST_HINTS = Object.freeze([
   'homerun.co','afasinsite.nl','successfactors.com','smartrecruiters.com','workable.com',
 ]);
 
-export { FIRST_REPAIR_INSTITUTIONS };
+export { FIRST_REPAIR_INSTITUTIONS, SECOND_REPAIR_INSTITUTIONS };
 
 export const SOURCE_TERMS = /(?:vacatures?|vacancies|vacancy|jobs?|careers?|werken[\s-]*bij|join[\s-]*us|employment|opportunit(?:y|ies)|recruitment)/i;
 // Discovery deliberately avoids generic institution-name words such as "museum" or "instituut".

@@ -1,5 +1,5 @@
 import * as cheerio from 'cheerio';
-import { hasEmploymentEvidence, isGenericNavigationTitle, normalizeTitle } from './rules.js';
+import { hasEmploymentEvidence, isExplicitlyExcludedEmployment, isGenericNavigationTitle, normalizeTitle } from './rules.js';
 import { isKnownAtsUrl, normalizeHttpUrl } from './discovery.js';
 import { candidateUrlAllowed, sourceProfile } from './source-profiles.js';
 
@@ -66,7 +66,7 @@ function candidateTitleFromAnchor($, element, source) {
   return { title: normalizeTitle(title), container };
 }
 function extractLinkedCandidates(html, pageUrl, source) {
-  const $ = cheerio.load(html || ''); const pattern = compileOptionalPattern(source.jobUrlPattern); const candidates = [];
+  const $ = cheerio.load(html || ''); const pattern = compileOptionalPattern(source.jobUrlPattern); const candidates = []; const profile = sourceProfile(source);
   $('a[href]').each((_, element) => {
     const anchor = $(element);
     const url = normalizeHttpUrl(anchor.attr('href'), pageUrl);
@@ -80,13 +80,16 @@ function extractLinkedCandidates(html, pageUrl, source) {
     if (!candidateUrlAllowed(source, url)) return;
     const { title, container } = candidateTitleFromAnchor($, element, source);
     if (!title || isGenericNavigationTitle(title)) return;
+    const employmentText = cleanText(container.text());
+    if (profile?.requireSourceEmploymentEvidence && !hasEmploymentEvidence(employmentText) && !isExplicitlyExcludedEmployment(`${title} ${employmentText}`)) return;
     candidates.push({
       title,
       url,
       sourceUrl: pageUrl,
       method: vacancyDocument ? 'VACANCY_DOCUMENT_LINK' : (pattern?.test(new URL(url).pathname) ? 'JOB_URL_PATTERN' : (isKnownAtsUrl(url) ? 'ATS_LINK' : (detailLike ? 'DETAIL_LINK' : 'VACANCY_CTA_LINK'))),
       identityProof: true,
-      employmentText: cleanText(container.text()),
+      employmentText,
+      allowSourceEmploymentFallback: profile?.allowSourceEmploymentFallback === true,
       structured: null,
     });
   });
