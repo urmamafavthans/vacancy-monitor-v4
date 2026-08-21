@@ -22,3 +22,9 @@ test('pull-request integration selects the complete semicolon-delimited second r
   assert.doesNotMatch(expected, /Museum Boijmans Van Beuningen \| Depot,V2_/);
   assert.match(workflow, /EXPANSION_BATCH_SIZE: .*'5'/);
 });
+
+test('Chromium setup avoids operating-system package installation and has a bounded timeout', () => {
+  assert.match(workflow, /name: Install Chromium for browser fallback[\s\S]*?timeout-minutes: 10[\s\S]*?run: npx playwright install chromium/);
+  assert.doesNotMatch(workflow, /playwright install --with-deps/);
+  assert.match(workflow, /PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: '120000'/);
+});

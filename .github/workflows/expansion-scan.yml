@@ -80,7 +80,10 @@ jobs:
 
       - name: Install Chromium for browser fallback
         if: github.event_name == 'pull_request' || steps.gate.outputs.should_scan == 'true'
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 10
+        run: npx playwright install chromium
+        env:
+          PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: '120000'
 
       - id: scan
         name: Run controlled expansion or repair dry run
